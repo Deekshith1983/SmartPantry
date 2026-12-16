@@ -135,3 +135,70 @@ export async function updateShoppingItemPurchased(
     [isPurchased ? 1 : 0, id],
   );
 }
+
+//move item from listToPurchase
+
+export async function movePurchasedShoppingItemToPantry(
+  db: SQLiteDatabase,
+  shoppingItemId: number,
+  expiryDate: string,
+): Promise<number> {
+  let pantryItemId = 0;
+
+  await db.withTransactionAsync(async () => {
+    const shoppingItem = await db.getFirstAsync<ShoppingListItem>(
+      `SELECT * FROM shopping_list_items WHERE id = ?`,
+      [shoppingItemId],
+    );
+
+    if (!shoppingItem) {
+      throw new Error("Shopping item not found.");
+    }
+
+    if (shoppingItem.pantry_item_id !== null) {
+      throw new Error("This item has already been moved to the pantry.");
+    }
+
+    const now = new Date().toISOString();
+    const today = new Date();
+    const purchaseDate = [
+      today.getFullYear(),
+      String(today.getMonth() + 1).padStart(2, "0"),
+      String(today.getDate()).padStart(2, "0"),
+    ].join("-");
+
+    const result = await db.runAsync(
+      `INSERT INTO pantry_items (
+        name, quantity, unit, category, purchase_date,
+        expiry_date, photo_uri, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        shoppingItem.name,
+        shoppingItem.quantity,
+        shoppingItem.unit,
+        shoppingItem.category,
+        purchaseDate,
+        expiryDate,
+        null,
+        "active",
+        now,
+        now,
+      ],
+    );
+
+    pantryItemId = result.lastInsertRowId;
+
+    const updateResult = await db.runAsync(
+      `UPDATE shopping_list_items
+       SET pantry_item_id = ?, is_purchased = 1
+       WHERE id = ? AND pantry_item_id IS NULL`,
+      [pantryItemId, shoppingItemId],
+    );
+
+    if (updateResult.changes !== 1) {
+      throw new Error("Unable to link shopping item to pantry.");
+    }
+  });
+
+  return pantryItemId;
+}

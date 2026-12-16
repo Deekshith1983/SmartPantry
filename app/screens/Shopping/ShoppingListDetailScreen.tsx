@@ -10,6 +10,7 @@ import {
   Alert,
 } from "react-native";
 import { Picker } from "@react-native-picker/picker";
+import DateTimePicker from "@react-native-community/datetimepicker";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSQLiteContext } from "expo-sqlite";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
@@ -20,11 +21,15 @@ import { useTheme } from "../../context/ThemeContext";
 import type { RootStackParamList } from "../../navigation/types";
 import type { ShoppingListItem } from "../../models/shoppingList";
 
+import { formatDateForDatabase } from "../../utils/dateUtils";
+
 import {
   getShoppingListItems,
   addShoppingListItem,
   updateShoppingListItem,
   deleteShoppingListItem,
+  updateShoppingItemPurchased,
+  movePurchasedShoppingItemToPantry,
 } from "../../repositories/shoppingRepository";
 
 type Props = NativeStackScreenProps<RootStackParamList, "ShoppingListDetail">;
@@ -52,6 +57,7 @@ export default function ShoppingListDetailScreen({ route }: Props) {
   const [items, setItems] = useState<ShoppingListItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
+  const [isTransferring, setIsTransferring] = useState(false);
   const [error, setError] = useState("");
 
   const [name, setName] = useState("");
@@ -60,6 +66,17 @@ export default function ShoppingListDetailScreen({ route }: Props) {
   const [category, setCategory] = useState("Other");
 
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
+
+  const [showExpiryPicker, setShowExpiryPicker] = useState(false);
+  const [pendingPurchaseItemId, setPendingPurchaseItemId] = useState<
+    number | null
+  >(null);
+
+  const [expiryDate, setExpiryDate] = useState(() => {
+    const date = new Date();
+    date.setDate(date.getDate() + 7);
+    return date;
+  });
 
   const loadItems = useCallback(async () => {
     try {
@@ -104,6 +121,8 @@ export default function ShoppingListDetailScreen({ route }: Props) {
       return;
     }
 
+    const isEditing = editingItemId !== null;
+
     try {
       setIsSaving(true);
 
@@ -115,8 +134,8 @@ export default function ShoppingListDetailScreen({ route }: Props) {
         category,
       };
 
-      if (editingItemId !== null) {
-        await updateShoppingListItem(db, editingItemId, itemData);
+      if (isEditing) {
+        await updateShoppingListItem(db, editingItemId!, itemData);
       } else {
         await addShoppingListItem(db, itemData);
       }
@@ -126,7 +145,7 @@ export default function ShoppingListDetailScreen({ route }: Props) {
 
       Alert.alert(
         "Success",
-        editingItemId !== null
+        isEditing
           ? "Shopping item updated successfully."
           : "Shopping item added successfully.",
       );
@@ -179,7 +198,101 @@ export default function ShoppingListDetailScreen({ route }: Props) {
     );
   };
 
+  const handleTogglePurchased = async (item: ShoppingListItem) => {
+    if (isTransferring || item.pantry_item_id !== null) {
+      return;
+    }
+
+    if (Boolean(item.is_purchased)) {
+      try {
+        await updateShoppingItemPurchased(db, item.id, false);
+        await loadItems();
+      } catch (err) {
+        console.error("Failed to update purchased status:", err);
+        Alert.alert("Error", "Unable to update shopping item status.");
+      }
+
+      return;
+    }
+
+    setPendingPurchaseItemId(item.id);
+
+    const defaultExpiry = new Date();
+    defaultExpiry.setDate(defaultExpiry.getDate() + 7);
+
+    setExpiryDate(defaultExpiry);
+    setShowExpiryPicker(true);
+  };
+
+  const handleExpiryDateChange = async (
+    event: { type: string },
+    selectedDate?: Date,
+  ) => {
+    if (event.type !== "set" || !selectedDate) {
+      setShowExpiryPicker(false);
+      setPendingPurchaseItemId(null);
+      return;
+    }
+
+    setShowExpiryPicker(false);
+
+    if (pendingPurchaseItemId === null || isTransferring) {
+      return;
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+
+    const selectedExpiry = new Date(selectedDate);
+    selectedExpiry.setHours(0, 0, 0, 0);
+
+    if (selectedExpiry < today) {
+      Alert.alert(
+        "Invalid Expiry Date",
+        "Expiry date cannot be before today's purchase date.",
+      );
+      setPendingPurchaseItemId(null);
+      return;
+    }
+
+    try {
+      setIsTransferring(true);
+      setExpiryDate(selectedDate);
+
+      const formattedExpiryDate = formatDateForDatabase(selectedDate);
+
+      await movePurchasedShoppingItemToPantry(
+        db,
+        pendingPurchaseItemId,
+        formattedExpiryDate,
+      );
+
+      setPendingPurchaseItemId(null);
+
+      await loadItems();
+
+      Alert.alert(
+        "Success",
+        "Item purchased and automatically added to My Pantry!",
+      );
+    } catch (err) {
+      console.error("Failed to move item to pantry:", err);
+
+      setPendingPurchaseItemId(null);
+
+      Alert.alert(
+        "Error",
+        err instanceof Error ? err.message : "Unable to move item to pantry.",
+      );
+    } finally {
+      setIsTransferring(false);
+    }
+  };
+
   const renderItem = ({ item }: { item: ShoppingListItem }) => {
+    const isPurchased = Boolean(item.is_purchased);
+    const isAddedToPantry = item.pantry_item_id !== null;
+
     return (
       <View style={[styles.itemCard, { backgroundColor: colors.surface }]}>
         <View style={styles.itemInfo}>
@@ -195,59 +308,126 @@ export default function ShoppingListDetailScreen({ route }: Props) {
             style={[
               styles.status,
               {
-                color: item.is_purchased ? "#16A34A" : colors.muted,
+                color: isPurchased ? "#16A34A" : colors.muted,
               },
             ]}
           >
-            {item.is_purchased ? "Purchased" : "Pending"}
+            {isAddedToPantry
+              ? "Added to Pantry"
+              : isPurchased
+                ? "Purchased"
+                : "Pending"}
           </Text>
+
+          {isAddedToPantry ? (
+            <View style={[styles.statusToggle, { backgroundColor: "#16A34A" }]}>
+              <Text style={styles.statusToggleText}>Added to Pantry</Text>
+            </View>
+          ) : (
+            <Pressable
+              style={[
+                styles.statusToggle,
+                {
+                  backgroundColor: isPurchased ? "#DC2626" : "#16A34A",
+                  opacity: isTransferring ? 0.5 : 1,
+                },
+              ]}
+              onPress={() => handleTogglePurchased(item)}
+              disabled={isTransferring}
+            >
+              <Text style={styles.statusToggleText}>
+                {isPurchased ? "Mark Pending" : "Mark Purchased"}
+              </Text>
+            </Pressable>
+          )}
         </View>
 
-        <View style={styles.actions}>
-          <Pressable
-            style={[styles.actionButton, { backgroundColor: colors.primary }]}
-            onPress={() => handleEditItem(item)}
-          >
-            <Text style={styles.actionText}>Edit</Text>
-          </Pressable>
+        {!isAddedToPantry && (
+          <View style={styles.actions}>
+            <Pressable
+              style={[styles.actionButton, { backgroundColor: colors.primary }]}
+              onPress={() => handleEditItem(item)}
+            >
+              <Text style={styles.actionText}>Edit</Text>
+            </Pressable>
 
-          <Pressable
-            style={[styles.actionButton, { backgroundColor: "#DC2626" }]}
-            onPress={() => handleDeleteItem(item)}
-          >
-            <Text style={styles.actionText}>Delete</Text>
-          </Pressable>
-        </View>
+            <Pressable
+              style={[styles.actionButton, { backgroundColor: "#DC2626" }]}
+              onPress={() => handleDeleteItem(item)}
+            >
+              <Text style={styles.actionText}>Delete</Text>
+            </Pressable>
+          </View>
+        )}
       </View>
     );
   };
 
+  const pendingItems = items.filter((item) => !Boolean(item.is_purchased));
+
+  const purchasedItems = items.filter((item) => Boolean(item.is_purchased));
+
+  const renderSection = (
+    title: string,
+    sectionItems: ShoppingListItem[],
+    emptyMessage: string,
+  ) => (
+    <View style={styles.sectionContainer}>
+      <Text style={[styles.sectionTitle, { color: colors.text }]}>
+        {title} ({sectionItems.length})
+      </Text>
+
+      {sectionItems.length > 0 ? (
+        sectionItems.map((item) => (
+          <View key={item.id} style={styles.sectionItem}>
+            {renderItem({ item })}
+          </View>
+        ))
+      ) : (
+        <Text style={[styles.message, { color: colors.muted }]}>
+          {emptyMessage}
+        </Text>
+      )}
+    </View>
+  );
+
   return (
-    <ScreenContainer scrollable={false}>
-      <FlatList
-        style={styles.list}
-        data={isLoading || error ? [] : items}
-        keyExtractor={(item) => item.id.toString()}
-        renderItem={renderItem}
-        ItemSeparatorComponent={() => <View style={styles.itemSeparator} />}
-        ListHeaderComponent={
-          <View style={styles.listHeader}>
-            <SectionHeading
-              title={listName}
-              subtitle={`${items.length} shopping item(s)`}
-            />
+    <ScreenContainer scrollable={true}>
+      <View style={styles.listHeader}>
+        <SectionHeading
+          title={listName}
+          subtitle={`${items.length} shopping item(s)`}
+        />
 
-            <View
-              style={[styles.formCard, { backgroundColor: colors.surface }]}
-            >
-              <Text style={[styles.formTitle, { color: colors.text }]}>
-                {editingItemId !== null
-                  ? "Edit Shopping Item"
-                  : "Add Shopping Item"}
-              </Text>
+        <View style={[styles.formCard, { backgroundColor: colors.surface }]}>
+          <Text style={[styles.formTitle, { color: colors.text }]}>
+            {editingItemId !== null
+              ? "Edit Shopping Item"
+              : "Add Shopping Item"}
+          </Text>
 
+          <Text style={[styles.fieldLabel, { color: colors.text }]}>
+            Grocery Name
+          </Text>
+
+          <TextInput
+            style={[
+              styles.input,
+              {
+                color: colors.text,
+                borderColor: colors.border,
+              },
+            ]}
+            placeholder="Enter grocery name"
+            placeholderTextColor={colors.muted}
+            value={name}
+            onChangeText={setName}
+          />
+
+          <View style={styles.row}>
+            <View style={styles.quantityContainer}>
               <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                Grocery Name
+                Quantity
               </Text>
 
               <TextInput
@@ -258,141 +438,129 @@ export default function ShoppingListDetailScreen({ route }: Props) {
                     borderColor: colors.border,
                   },
                 ]}
-                placeholder="Enter grocery name"
+                placeholder="Quantity"
                 placeholderTextColor={colors.muted}
-                value={name}
-                onChangeText={setName}
+                value={quantity}
+                onChangeText={setQuantity}
+                keyboardType="decimal-pad"
               />
+            </View>
 
-              <View style={styles.row}>
-                <View style={styles.quantityContainer}>
-                  <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                    Quantity
-                  </Text>
-
-                  <TextInput
-                    style={[
-                      styles.input,
-                      {
-                        color: colors.text,
-                        borderColor: colors.border,
-                      },
-                    ]}
-                    placeholder="Quantity"
-                    placeholderTextColor={colors.muted}
-                    value={quantity}
-                    onChangeText={setQuantity}
-                    keyboardType="decimal-pad"
-                  />
-                </View>
-
-                <View style={styles.unitContainer}>
-                  <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                    Unit
-                  </Text>
-
-                  <View
-                    style={[
-                      styles.pickerContainer,
-                      { borderColor: colors.border },
-                    ]}
-                  >
-                    <Picker
-                      selectedValue={unit}
-                      onValueChange={(value) => setUnit(value)}
-                      style={{ color: colors.text }}
-                      dropdownIconColor={colors.text}
-                    >
-                      {unitOptions.map((option) => (
-                        <Picker.Item
-                          key={option}
-                          label={option}
-                          value={option}
-                        />
-                      ))}
-                    </Picker>
-                  </View>
-                </View>
-              </View>
-
+            <View style={styles.unitContainer}>
               <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                Category
+                Unit
               </Text>
 
               <View
                 style={[styles.pickerContainer, { borderColor: colors.border }]}
               >
                 <Picker
-                  selectedValue={category}
-                  onValueChange={(value) => setCategory(value)}
+                  selectedValue={unit}
+                  onValueChange={(value) => setUnit(value)}
                   style={{ color: colors.text }}
                   dropdownIconColor={colors.text}
                 >
-                  {categoryOptions.map((option) => (
+                  {unitOptions.map((option) => (
                     <Picker.Item key={option} label={option} value={option} />
                   ))}
                 </Picker>
               </View>
-
-              <Pressable
-                style={[
-                  styles.addButton,
-                  { backgroundColor: colors.primary },
-                  isSaving && styles.disabledButton,
-                ]}
-                onPress={handleAddOrUpdateItem}
-                disabled={isSaving}
-              >
-                <Text style={styles.addButtonText}>
-                  {isSaving
-                    ? "Saving..."
-                    : editingItemId !== null
-                      ? "Update Item"
-                      : "Add Item"}
-                </Text>
-              </Pressable>
-
-              {editingItemId !== null && (
-                <Pressable
-                  style={[styles.cancelButton, { borderColor: colors.border }]}
-                  onPress={resetForm}
-                  disabled={isSaving}
-                >
-                  <Text style={[styles.cancelText, { color: colors.text }]}>
-                    Cancel Editing
-                  </Text>
-                </Pressable>
-              )}
             </View>
-
-            <Text style={[styles.sectionTitle, { color: colors.text }]}>
-              Shopping Items
-            </Text>
           </View>
-        }
-        ListEmptyComponent={
-          isLoading ? (
-            <ActivityIndicator
-              size="large"
-              color={colors.primary}
-              style={styles.loader}
-            />
-          ) : error ? (
-            <Text style={[styles.message, { color: "#DC2626" }]}>{error}</Text>
-          ) : (
-            <Text style={[styles.message, { color: colors.muted }]}>
-              No items added yet. Add your first grocery above.
+
+          <Text style={[styles.fieldLabel, { color: colors.text }]}>
+            Category
+          </Text>
+
+          <View
+            style={[styles.pickerContainer, { borderColor: colors.border }]}
+          >
+            <Picker
+              selectedValue={category}
+              onValueChange={(value) => setCategory(value)}
+              style={{ color: colors.text }}
+              dropdownIconColor={colors.text}
+            >
+              {categoryOptions.map((option) => (
+                <Picker.Item key={option} label={option} value={option} />
+              ))}
+            </Picker>
+          </View>
+
+          <Pressable
+            style={[
+              styles.addButton,
+              { backgroundColor: colors.primary },
+              isSaving && styles.disabledButton,
+            ]}
+            onPress={handleAddOrUpdateItem}
+            disabled={isSaving}
+          >
+            <Text style={styles.addButtonText}>
+              {isSaving
+                ? "Saving..."
+                : editingItemId !== null
+                  ? "Update Item"
+                  : "Add Item"}
             </Text>
-          )
-        }
-        contentContainerStyle={styles.listContent}
-        keyboardShouldPersistTaps="handled"
-      />
+          </Pressable>
+
+          {editingItemId !== null && (
+            <Pressable
+              style={[styles.cancelButton, { borderColor: colors.border }]}
+              onPress={resetForm}
+              disabled={isSaving}
+            >
+              <Text style={[styles.cancelText, { color: colors.text }]}>
+                Cancel Editing
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+
+      {isLoading ? (
+        <ActivityIndicator
+          size="large"
+          color={colors.primary}
+          style={styles.loader}
+        />
+      ) : error ? (
+        <Text style={[styles.message, { color: "#DC2626" }]}>{error}</Text>
+      ) : (
+        <>
+          {renderSection(
+            "Pending Items",
+            pendingItems,
+            "No pending items. Your shopping list is up to date!",
+          )}
+
+          {renderSection(
+            "Purchased Items",
+            purchasedItems,
+            "No purchased items yet.",
+          )}
+        </>
+      )}
+
+      {showExpiryPicker && (
+        <DateTimePicker
+          value={expiryDate}
+          mode="date"
+          display="default"
+          minimumDate={new Date()}
+          onChange={handleExpiryDateChange}
+        />
+      )}
     </ScreenContainer>
   );
 }
 
 const styles = StyleSheet.create({
+  listHeader: {
+    paddingTop: 20,
+    paddingHorizontal: 20,
+  },
   formCard: {
     padding: 16,
     borderRadius: 12,
@@ -456,40 +624,32 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: "600",
   },
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: "700",
+  sectionContainer: {
+    paddingHorizontal: 20,
     marginTop: 24,
-    marginBottom: 8,
+  },
+  sectionTitle: {
+    fontSize: 18,
+    fontWeight: "700",
+    marginBottom: 12,
+  },
+  sectionItem: {
+    marginBottom: 12,
   },
   loader: {
-    marginTop: 30,
+    marginTop: 40,
   },
   message: {
     textAlign: "center",
-    marginTop: 30,
+    marginTop: 20,
     fontSize: 14,
-  },
-  list: {
-    flex: 1,
-  },
-  listHeader: {
-    paddingTop: 20,
-    paddingBottom: 0,
-  },
-  listContent: {
-    flexGrow: 1,
-    paddingHorizontal: 20,
-    paddingBottom: 32,
-  },
-  itemSeparator: {
-    height: 12,
   },
   itemCard: {
     padding: 16,
     borderRadius: 12,
     flexDirection: "row",
     alignItems: "center",
+    gap: 12,
   },
   itemInfo: {
     flex: 1,
@@ -506,6 +666,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
     marginTop: 8,
+  },
+  statusToggle: {
+    alignSelf: "flex-start",
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 7,
+    marginTop: 10,
+  },
+  statusToggleText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "600",
   },
   actions: {
     flexDirection: "row",
