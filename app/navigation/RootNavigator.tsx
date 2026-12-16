@@ -8,6 +8,7 @@ import DrawerNavigator from "./DrawerNavigator";
 import AddGroceryScreen from "../screens/GroceryForm/AddGroceryScreen";
 
 import { useTheme } from "../context/ThemeContext";
+import ShoppingListDetailScreen from "../screens/Shopping/ShoppingListDetailScreen";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
@@ -44,6 +45,13 @@ export default function RootNavigator() {
         options={{
           title: "Add Grocery",
         }}
+      />
+      <Stack.Screen
+        name="ShoppingListDetail"
+        component={ShoppingListDetailScreen}
+        options={({ route }) => ({
+          title: route.params.listName,
+        })}
       />
     </Stack.Navigator>
   );

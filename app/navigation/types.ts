@@ -15,4 +15,5 @@ export type DrawerParamList = {
 export type RootStackParamList = {
   Main: NavigatorScreenParams<DrawerParamList> | undefined;
   AddGrocery: { itemId?: number } | undefined;
+  ShoppingListDetail: { listId: number; listName: string };
 };

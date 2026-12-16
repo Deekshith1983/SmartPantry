@@ -37,7 +37,7 @@ export async function initializeDatabase(db: SQLiteDatabase) {
       CREATE TABLE IF NOT EXISTS shopping_lists (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
-        created_at TEXT NOT NULL
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
 
       CREATE TABLE IF NOT EXISTS shopping_list_items (

@@ -8,9 +8,13 @@ import { useTheme } from "../../context/ThemeContext";
 
 type ScreenContainerProps = {
   children: ReactNode;
+  scrollable?: boolean;
 };
 
-export default function ScreenContainer({ children }: ScreenContainerProps) {
+export default function ScreenContainer({
+  children,
+  scrollable = true,
+}: ScreenContainerProps) {
   const { colors } = useTheme();
 
   return (
@@ -18,12 +22,16 @@ export default function ScreenContainer({ children }: ScreenContainerProps) {
       edges={["bottom"]}
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
-      <ScrollView
-        contentContainerStyle={styles.content}
-        keyboardShouldPersistTaps="handled"
-      >
-        {children}
-      </ScrollView>
+      {scrollable ? (
+        <ScrollView
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+        >
+          {children}
+        </ScrollView>
+      ) : (
+        children
+      )}
     </SafeAreaView>
   );
 }

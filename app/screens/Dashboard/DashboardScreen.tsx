@@ -1,19 +1,142 @@
-import React from "react";
-import { View, Text, StyleSheet } from "react-native";
-import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import React, { useCallback, useState } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  ActivityIndicator,
+  Image,
+  Pressable,
+} from "react-native";
+
 import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect } from "@react-navigation/native";
+import { useSQLiteContext } from "expo-sqlite";
+
+import type { PantryItem } from "../../models/pantryItem";
+
+import { getPantryItems } from "../../repositories/pantryRepository";
+
+import {
+  formatDateForDatabase,
+  formatDateForDisplay,
+  parseDatabaseDate,
+} from "../../utils/dateUtils";
 
 import ScreenContainer from "../../components/common/ScreenContainer";
 import SectionHeading from "../../components/common/SectionHeading";
 import AppButton from "../../components/common/AppButton";
 import { useTheme } from "../../context/ThemeContext";
-import type { RootStackParamList } from "../../navigation/types";
+
+import type { CompositeNavigationProp } from "@react-navigation/native";
+import type { BottomTabNavigationProp } from "@react-navigation/bottom-tabs";
+import type { DrawerNavigationProp } from "@react-navigation/drawer";
+import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import type {
+  TabParamList,
+  DrawerParamList,
+  RootStackParamList,
+} from "../../navigation/types";
 
 export default function DashboardScreen() {
   const { colors } = useTheme();
+  const db = useSQLiteContext();
 
-  const navigation =
-    useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const [items, setItems] = useState<PantryItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  type DashboardNavigationProp = CompositeNavigationProp<
+    BottomTabNavigationProp<TabParamList, "Dashboard">,
+    CompositeNavigationProp<
+      DrawerNavigationProp<DrawerParamList>,
+      NativeStackNavigationProp<RootStackParamList>
+    >
+  >;
+
+  const navigation = useNavigation<DashboardNavigationProp>();
+
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+
+      async function loadDashboardData() {
+        try {
+          setIsLoading(true);
+          setError("");
+
+          const data = await getPantryItems(db);
+
+          if (isActive) {
+            setItems(data);
+          }
+        } catch (err) {
+          if (isActive) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Unable to load Dashboard Data",
+            );
+          }
+        } finally {
+          if (isActive) {
+            setIsLoading(false);
+          }
+        }
+      }
+      loadDashboardData();
+
+      return () => {
+        isActive = false;
+      };
+    }, [db]),
+  );
+
+  const today = formatDateForDatabase(new Date());
+
+  const threeDaysLater = new Date();
+  threeDaysLater.setDate(threeDaysLater.getDate() + 3);
+
+  const threeDaysLaterString = formatDateForDatabase(threeDaysLater);
+
+  const totalItems = items.length;
+
+  const expiredCount = items.filter((item) => item.expiry_date < today).length;
+
+  const expiringSoonCount = items.filter(
+    (item) =>
+      item.expiry_date >= today && item.expiry_date <= threeDaysLaterString,
+  ).length;
+
+  const safeCount = items.filter(
+    (item) => item.expiry_date > threeDaysLaterString,
+  ).length;
+
+  const expiredItems = items.filter((item) => item.expiry_date < today);
+
+  const upcomingItems = items
+    .filter(
+      (item) =>
+        item.expiry_date >= today && item.expiry_date <= threeDaysLaterString,
+    )
+    .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+
+  function getExpiryMessage(expiryDate: string): string {
+    if (expiryDate === today) {
+      return "Expires today";
+    }
+
+    const difference = Math.round(
+      (parseDatabaseDate(expiryDate).getTime() -
+        parseDatabaseDate(today).getTime()) /
+        (1000 * 60 * 60 * 24),
+    );
+
+    if (difference === 1) {
+      return "Expires tomorrow";
+    }
+
+    return `Expires in ${difference} days`;
+  }
 
   return (
     <ScreenContainer>
@@ -21,33 +144,209 @@ export default function DashboardScreen() {
         title="Good Day"
         subtitle="Welcome to your Smart Pantry. Let's reduce food waste together."
       />
-      <AppButton
-        title="+ Add Grocery"
-        onPress={() => navigation.navigate("AddGrocery")}
-      />
+      {isLoading && (
+        <ActivityIndicator
+          size="large"
+          color={colors.primary}
+          style={{ marginVertical: 20 }}
+        />
+      )}
+
+      {error ? (
+        <Text style={{ color: "#DC2626", marginVertical: 12 }}>{error}</Text>
+      ) : null}
+      <View style={styles.quickActions}>
+        <AppButton
+          title="+ Add Grocery"
+          onPress={() => navigation.navigate("AddGrocery")}
+        />
+
+        <AppButton
+          title="View My Pantry"
+          onPress={() => navigation.navigate("Pantry")}
+        />
+      </View>
       <Text style={[styles.sectionTitle, { color: colors.text }]}>
         Pantry Overview
       </Text>
-      <View style={styles.cardRow}>
+
+      <View style={styles.cardGrid}>
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
-          <Text style={[styles.number, { color: colors.primary }]}>0</Text>
+          <Text style={styles.cardIcon}>📦</Text>
+
+          <Text style={[styles.number, { color: colors.primary }]}>
+            {totalItems}
+          </Text>
+
           <Text style={{ color: colors.muted }}>Total Items</Text>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
-          <Text style={[styles.number, { color: "#D97706" }]}>0</Text>
+          <Text style={styles.cardIcon}>⚠️</Text>
+
+          <Text style={[styles.number, { color: "#DC5555" }]}>
+            {expiredCount}
+          </Text>
+
+          <Text style={{ color: colors.muted }}>Expired Items</Text>
+        </View>
+
+        <View style={[styles.card, { backgroundColor: colors.surface }]}>
+          <Text style={styles.cardIcon}>⏰</Text>
+
+          <Text style={[styles.number, { color: "#D97706" }]}>
+            {expiringSoonCount}
+          </Text>
+
           <Text style={{ color: colors.muted }}>Expiring Soon</Text>
         </View>
-      </View>
 
-      <View style={[styles.card, { backgroundColor: colors.surface }]}>
-        <Text style={[styles.number, { color: "#DC5555" }]}>0</Text>
-        <Text style={{ color: colors.muted }}>Expired Items</Text>
-      </View>
+        <View style={[styles.card, { backgroundColor: colors.surface }]}>
+          <Text style={styles.cardIcon}>✅</Text>
 
-      <Text style={[styles.footer, { color: colors.muted }]}>
-        Your pantry is waiting for its first grocery item!
-      </Text>
+          <Text style={[styles.number, { color: "#16A34A" }]}>{safeCount}</Text>
+
+          <Text style={{ color: colors.muted }}>Safe Items</Text>
+        </View>
+      </View>
+      <View style={styles.expiredSection}>
+        <View style={styles.expiredHeader}>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>
+            Expired Groceries
+          </Text>
+
+          <Text style={styles.expiredCount}>{expiredItems.length} items</Text>
+        </View>
+
+        {expiredItems.length === 0 ? (
+          <View style={[styles.emptyCard, { backgroundColor: colors.surface }]}>
+            <Text style={[styles.emptyText, { color: colors.muted }]}>
+              No expired groceries. Great job keeping your pantry fresh!
+            </Text>
+          </View>
+        ) : (
+          expiredItems.map((item) => (
+            <Pressable
+              key={item.id}
+              style={[styles.expiredCard, { backgroundColor: colors.surface }]}
+              onPress={() =>
+                navigation.navigate("AddGrocery", {
+                  itemId: item.id,
+                })
+              }
+            >
+              {item.photo_uri ? (
+                <Image
+                  source={{ uri: item.photo_uri }}
+                  style={styles.expiredPhoto}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View
+                  style={[
+                    styles.expiredPhotoFallback,
+                    { backgroundColor: colors.background },
+                  ]}
+                >
+                  <Text style={{ color: colors.muted, fontSize: 10 }}>
+                    No Photo
+                  </Text>
+                </View>
+              )}
+
+              <View style={styles.expiredDetails}>
+                <Text style={[styles.expiredName, { color: colors.text }]}>
+                  {item.name}
+                </Text>
+
+                <Text style={{ color: colors.muted, fontSize: 12 }}>
+                  Quantity: {item.quantity} {item.unit}
+                </Text>
+
+                <Text style={styles.expiredDate}>
+                  Expired:{" "}
+                  {formatDateForDisplay(parseDatabaseDate(item.expiry_date))}
+                </Text>
+              </View>
+
+              <Text style={styles.expiredBadge}>Expired</Text>
+            </Pressable>
+          ))
+        )}
+      </View>
+      <View style={styles.upcomingSection}>
+        <View style={styles.upcomingHeader}>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>
+            Upcoming Expiry
+          </Text>
+
+          <Text style={styles.upcomingCount}>{upcomingItems.length} items</Text>
+        </View>
+
+        {upcomingItems.length === 0 ? (
+          <View style={[styles.emptyCard, { backgroundColor: colors.surface }]}>
+            <Text style={[styles.emptyText, { color: colors.muted }]}>
+              No groceries are expiring in the next three days.
+            </Text>
+          </View>
+        ) : (
+          upcomingItems.map((item) => {
+            const expiryMessage = getExpiryMessage(item.expiry_date);
+
+            return (
+              <Pressable
+                key={item.id}
+                style={[
+                  styles.upcomingCard,
+                  { backgroundColor: colors.surface },
+                ]}
+                onPress={() =>
+                  navigation.navigate("AddGrocery", {
+                    itemId: item.id,
+                  })
+                }
+              >
+                {item.photo_uri ? (
+                  <Image
+                    source={{ uri: item.photo_uri }}
+                    style={styles.upcomingPhoto}
+                    resizeMode="cover"
+                  />
+                ) : (
+                  <View
+                    style={[
+                      styles.upcomingPhotoFallback,
+                      { backgroundColor: colors.background },
+                    ]}
+                  >
+                    <Text style={{ color: colors.muted, fontSize: 10 }}>
+                      No Photo
+                    </Text>
+                  </View>
+                )}
+
+                <View style={styles.upcomingDetails}>
+                  <Text style={[styles.upcomingName, { color: colors.text }]}>
+                    {item.name}
+                  </Text>
+
+                  <Text style={{ color: colors.muted, fontSize: 12 }}>
+                    Quantity: {item.quantity} {item.unit}
+                  </Text>
+
+                  <Text style={styles.upcomingDate}>
+                    {formatDateForDisplay(parseDatabaseDate(item.expiry_date))}
+                  </Text>
+                </View>
+
+                <View style={styles.upcomingBadge}>
+                  <Text style={styles.upcomingBadgeText}>{expiryMessage}</Text>
+                </View>
+              </Pressable>
+            );
+          })
+        )}
+      </View>
     </ScreenContainer>
   );
 }
@@ -67,20 +366,173 @@ const styles = StyleSheet.create({
   },
 
   card: {
-    flex: 1,
-    padding: 20,
+    width: "48%",
+    padding: 18,
     borderRadius: 16,
   },
 
   number: {
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: "bold",
     marginBottom: 6,
+  },
+  cardGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 12,
+    marginBottom: 12,
   },
 
   footer: {
     textAlign: "center",
     marginTop: 28,
     fontSize: 14,
+  },
+  cardIcon: {
+    fontSize: 24,
+    marginBottom: 10,
+  },
+  expiredSection: {
+    marginTop: 28,
+  },
+
+  expiredHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+
+  expiredCount: {
+    color: "#DC5555",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+
+  expiredCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 10,
+    gap: 12,
+  },
+
+  expiredPhoto: {
+    width: 65,
+    height: 65,
+    borderRadius: 9,
+  },
+
+  expiredPhotoFallback: {
+    width: 65,
+    height: 65,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  expiredDetails: {
+    flex: 1,
+    gap: 5,
+  },
+
+  expiredName: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+
+  expiredDate: {
+    color: "#DC5555",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+
+  expiredBadge: {
+    color: "#DC5555",
+    fontSize: 11,
+    fontWeight: "700",
+  },
+
+  emptyCard: {
+    padding: 18,
+    borderRadius: 12,
+    alignItems: "center",
+  },
+
+  emptyText: {
+    textAlign: "center",
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  upcomingSection: {
+    marginTop: 20,
+    marginBottom: 30,
+  },
+
+  upcomingHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+
+  upcomingCount: {
+    color: "#D97706",
+    fontSize: 13,
+    fontWeight: "600",
+  },
+
+  upcomingCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 12,
+    marginBottom: 10,
+    gap: 12,
+  },
+
+  upcomingPhoto: {
+    width: 65,
+    height: 65,
+    borderRadius: 9,
+  },
+
+  upcomingPhotoFallback: {
+    width: 65,
+    height: 65,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  upcomingDetails: {
+    flex: 1,
+    gap: 5,
+  },
+
+  upcomingName: {
+    fontSize: 15,
+    fontWeight: "700",
+  },
+
+  upcomingDate: {
+    color: "#D97706",
+    fontSize: 12,
+    fontWeight: "600",
+  },
+
+  upcomingBadge: {
+    backgroundColor: "#FEF3C7",
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+
+  upcomingBadgeText: {
+    color: "#92400E",
+    fontSize: 10,
+    fontWeight: "700",
+  },
+  quickActions: {
+    gap: 12,
   },
 });
