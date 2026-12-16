@@ -31,7 +31,11 @@ import {
   getPantryItems,
 } from "../../repositories/pantryRepository";
 
-import { formatDateForDisplay, parseDatabaseDate } from "../../utils/dateUtils";
+import {
+  formatDateForDatabase,
+  formatDateForDisplay,
+  parseDatabaseDate,
+} from "../../utils/dateUtils";
 
 export default function PantryScreen() {
   const db = useSQLiteContext();
@@ -45,6 +49,30 @@ export default function PantryScreen() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("All");
+  const [selectedExpiry, setSelectedExpiry] = useState("All");
+  const [sortBy, setSortBy] = useState("Recently Added");
+
+  const categories = [
+    "All",
+    "Fruits",
+    "Vegetables",
+    "Dairy",
+    "Meat & Seafood",
+    "Grains & Bakery",
+    "Beverages",
+    "Snacks",
+    "Frozen",
+    "Other",
+  ];
+
+  const expiryFilters = ["All", "Expired", "Expiring Soon", "Safe"];
+  const sortOptions = [
+    "Recently Added",
+    "Name",
+    "Expiry Date",
+    "Purchase Date",
+  ];
 
   // Reload pantry whenever this tab becomes active.
   useFocusEffect(
@@ -84,9 +112,52 @@ export default function PantryScreen() {
     }, [db]),
   );
 
-  const filteredItems = items.filter((item) =>
-    item.name.toLowerCase().includes(searchQuery.trim().toLowerCase()),
-  );
+  const today = formatDateForDatabase(new Date());
+
+  const threeDaysLater = new Date();
+  threeDaysLater.setDate(threeDaysLater.getDate() + 3);
+
+  const threeDaysLaterString = formatDateForDatabase(threeDaysLater);
+
+  const filteredItems = items.filter((item) => {
+    const matchesSearch = item.name
+      .toLowerCase()
+      .includes(searchQuery.trim().toLowerCase());
+
+    const matchesCategory =
+      selectedCategory === "All" || item.category === selectedCategory;
+
+    const expiryDate = item.expiry_date;
+
+    let matchesExpiry = true;
+
+    if (selectedExpiry === "Expired") {
+      matchesExpiry = expiryDate < today;
+    } else if (selectedExpiry === "Expiring Soon") {
+      matchesExpiry = expiryDate >= today && expiryDate <= threeDaysLaterString;
+    } else if (selectedExpiry === "Safe") {
+      matchesExpiry = expiryDate > threeDaysLaterString;
+    }
+
+    return matchesSearch && matchesCategory && matchesExpiry;
+  });
+
+  const sortedItems = [...filteredItems].sort((a, b) => {
+    switch (sortBy) {
+      case "Name":
+        return a.name.localeCompare(b.name);
+
+      case "Expiry Date":
+        return a.expiry_date.localeCompare(b.expiry_date);
+
+      case "Purchase Date":
+        return a.purchase_date.localeCompare(b.purchase_date);
+
+      case "Recently Added":
+      default:
+        return b.created_at.localeCompare(a.created_at);
+    }
+  });
 
   function openAddScreen() {
     navigation.navigate("AddGrocery");
@@ -184,7 +255,7 @@ export default function PantryScreen() {
   return (
     <SafeAreaView style={styles.container} edges={["bottom"]}>
       <FlatList
-        data={filteredItems}
+        data={sortedItems}
         keyExtractor={(item) => String(item.id)}
         renderItem={renderItem}
         contentContainerStyle={styles.listContent}
@@ -216,30 +287,135 @@ export default function PantryScreen() {
                 autoCorrect={false}
               />
             </View>
+            <View style={styles.categorySection}>
+              <Text style={styles.filterHeading}>Filter by category</Text>
+
+              <FlatList
+                horizontal
+                data={categories}
+                keyExtractor={(item) => item}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryList}
+                renderItem={({ item }) => {
+                  const isSelected = selectedCategory === item;
+
+                  return (
+                    <Pressable
+                      style={[
+                        styles.categoryChip,
+                        isSelected && styles.selectedCategoryChip,
+                      ]}
+                      onPress={() => setSelectedCategory(item)}
+                    >
+                      <Text
+                        style={[
+                          styles.categoryText,
+                          isSelected && styles.selectedCategoryText,
+                        ]}
+                      >
+                        {item}
+                      </Text>
+                    </Pressable>
+                  );
+                }}
+              />
+            </View>
+            <View style={styles.expirySection}>
+              <Text style={styles.filterHeading}>Filter by expiry status</Text>
+
+              <FlatList
+                horizontal
+                data={expiryFilters}
+                keyExtractor={(item) => item}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryList}
+                renderItem={({ item }) => {
+                  const isSelected = selectedExpiry === item;
+
+                  return (
+                    <Pressable
+                      style={[
+                        styles.categoryChip,
+                        isSelected && styles.selectedCategoryChip,
+                      ]}
+                      onPress={() => setSelectedExpiry(item)}
+                    >
+                      <Text
+                        style={[
+                          styles.categoryText,
+                          isSelected && styles.selectedCategoryText,
+                        ]}
+                      >
+                        {item}
+                      </Text>
+                    </Pressable>
+                  );
+                }}
+              />
+            </View>
+            <View style={styles.sortSection}>
+              <Text style={styles.filterHeading}>Sort groceries by</Text>
+
+              <FlatList
+                horizontal
+                data={sortOptions}
+                keyExtractor={(item) => item}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryList}
+                renderItem={({ item }) => {
+                  const isSelected = sortBy === item;
+
+                  return (
+                    <Pressable
+                      style={[
+                        styles.categoryChip,
+                        isSelected && styles.selectedCategoryChip,
+                      ]}
+                      onPress={() => setSortBy(item)}
+                    >
+                      <Text
+                        style={[
+                          styles.categoryText,
+                          isSelected && styles.selectedCategoryText,
+                        ]}
+                      >
+                        {item}
+                      </Text>
+                    </Pressable>
+                  );
+                }}
+              />
+            </View>
           </View>
         }
         ListEmptyComponent={
           isLoading ? null : (
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyTitle}>
-                {searchQuery.trim()
+                {searchQuery.trim() ||
+                selectedCategory !== "All" ||
+                selectedExpiry !== "All"
                   ? "No groceries found"
                   : "Your pantry is empty"}
               </Text>
 
               <Text style={styles.emptyDescription}>
-                {searchQuery.trim()
-                  ? `No groceries match "${searchQuery}". Try another name.`
+                {searchQuery.trim() ||
+                selectedCategory !== "All" ||
+                selectedExpiry !== "All"
+                  ? "No groceries match your current search and filters. Try changing them."
                   : "Add your first grocery to start managing your food inventory."}
               </Text>
 
-              {!searchQuery.trim() && (
-                <Pressable style={styles.addButton} onPress={openAddScreen}>
-                  <Text style={styles.addButtonText}>
-                    Add Your First Grocery
-                  </Text>
-                </Pressable>
-              )}
+              {!searchQuery.trim() &&
+                selectedCategory === "All" &&
+                selectedExpiry === "All" && (
+                  <Pressable style={styles.addButton} onPress={openAddScreen}>
+                    <Text style={styles.addButtonText}>
+                      Add Your First Grocery
+                    </Text>
+                  </Pressable>
+                )}
             </View>
           )
         }
@@ -437,6 +613,49 @@ function createStyles(colors: {
       fontSize: 15,
       color: colors.text,
       backgroundColor: colors.surface,
+    },
+    categorySection: {
+      marginBottom: 18,
+    },
+
+    filterHeading: {
+      fontSize: 14,
+      fontWeight: "600",
+      color: colors.text,
+      marginBottom: 10,
+    },
+
+    categoryList: {
+      gap: 8,
+    },
+    categoryChip: {
+      paddingHorizontal: 14,
+      paddingVertical: 9,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+    },
+
+    selectedCategoryChip: {
+      backgroundColor: colors.primary,
+      borderColor: colors.primary,
+    },
+
+    categoryText: {
+      fontSize: 13,
+      color: colors.text,
+      fontWeight: "500",
+    },
+
+    selectedCategoryText: {
+      color: "#FFFFFF",
+    },
+    expirySection: {
+      marginBottom: 18,
+    },
+    sortSection: {
+      marginBottom: 18,
     },
   });
 }
