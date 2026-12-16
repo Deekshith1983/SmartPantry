@@ -12,12 +12,17 @@ import { StatusBar } from "expo-status-bar";
 
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { SQLiteProvider } from "expo-sqlite";
+
 import { ThemeProvider, useTheme } from "./app/context/ThemeContext";
 
 import RootNavigator from "./app/navigation/RootNavigator";
 
+import { initializeDatabase } from "./app/database/migrations";
+
 function AppContent() {
   const { isDark, colors } = useTheme();
+
   const navigationTheme = {
     ...(isDark ? DarkTheme : DefaultTheme),
     colors: {
@@ -43,7 +48,12 @@ export default function App() {
   return (
     <SafeAreaProvider>
       <ThemeProvider>
-        <AppContent />
+        <SQLiteProvider
+          databaseName="smart-pantry.db"
+          onInit={initializeDatabase}
+        >
+          <AppContent />
+        </SQLiteProvider>
       </ThemeProvider>
     </SafeAreaProvider>
   );

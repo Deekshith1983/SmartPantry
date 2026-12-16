@@ -1,46 +1,442 @@
-import React, { use } from "react";
-import { Text, StyleSheet } from "react-native";
-import { useNavigation } from "@react-navigation/native";
+import React, { useCallback, useState } from "react";
+
+import {
+  ActivityIndicator,
+  Alert,
+  FlatList,
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  TextInput,
+} from "react-native";
+
+import { SafeAreaView } from "react-native-safe-area-context";
+
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
+
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 
-import ScreenContainer from "../../components/common/ScreenContainer";
-import SectionHeading from "../../components/common/SectionHeading";
-import AppButton from "../../components/common/AppButton";
+import { useSQLiteContext } from "expo-sqlite";
+
 import { useTheme } from "../../context/ThemeContext";
+
 import type { RootStackParamList } from "../../navigation/types";
 
+import type { PantryItem } from "../../models/pantryItem";
+
+import {
+  deletePantryItem,
+  getPantryItems,
+} from "../../repositories/pantryRepository";
+
+import { formatDateForDisplay, parseDatabaseDate } from "../../utils/dateUtils";
+
 export default function PantryScreen() {
-  const { colors } = useTheme();
+  const db = useSQLiteContext();
 
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
 
+  const { colors } = useTheme();
+
+  const [items, setItems] = useState<PantryItem[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+
+  // Reload pantry whenever this tab becomes active.
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+
+      async function loadPantry() {
+        try {
+          setIsLoading(true);
+          setError("");
+
+          const data = await getPantryItems(db);
+
+          if (isActive) {
+            setItems(data);
+          }
+        } catch (err) {
+          if (isActive) {
+            setError(
+              err instanceof Error
+                ? err.message
+                : "Unable to load pantry items.",
+            );
+          }
+        } finally {
+          if (isActive) {
+            setIsLoading(false);
+          }
+        }
+      }
+
+      loadPantry();
+
+      return () => {
+        isActive = false;
+      };
+    }, [db]),
+  );
+
+  const filteredItems = items.filter((item) =>
+    item.name.toLowerCase().includes(searchQuery.trim().toLowerCase()),
+  );
+
+  function openAddScreen() {
+    navigation.navigate("AddGrocery");
+  }
+
+  function openEditScreen(item: PantryItem) {
+    navigation.navigate("AddGrocery", {
+      itemId: item.id,
+    });
+  }
+
+  function confirmDelete(item: PantryItem) {
+    Alert.alert(
+      "Delete Grocery",
+      `Are you sure you want to delete ${item.name}?`,
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await deletePantryItem(db, item.id);
+
+              setItems((previous) =>
+                previous.filter((current) => current.id !== item.id),
+              );
+            } catch (err) {
+              Alert.alert(
+                "Error",
+                err instanceof Error
+                  ? err.message
+                  : "Unable to delete grocery.",
+              );
+            }
+          },
+        },
+      ],
+    );
+  }
+
+  const styles = createStyles(colors);
+
+  function renderItem({ item }: { item: PantryItem }) {
+    return (
+      <View style={styles.card}>
+        {item.photo_uri ? (
+          <Image
+            source={{ uri: item.photo_uri }}
+            style={styles.itemPhoto}
+            resizeMode="cover"
+          />
+        ) : (
+          <View style={styles.photoFallback}>
+            <Text style={styles.photoFallbackText}>No Photo</Text>
+          </View>
+        )}
+
+        <View style={styles.itemDetails}>
+          <Text style={styles.itemName}>{item.name}</Text>
+
+          <Text style={styles.itemInfo}>
+            Quantity: {item.quantity} {item.unit}
+          </Text>
+
+          <Text style={styles.itemInfo}>Category: {item.category}</Text>
+
+          <Text style={styles.expiry}>
+            Expires: {formatDateForDisplay(parseDatabaseDate(item.expiry_date))}
+          </Text>
+        </View>
+
+        <View style={styles.actions}>
+          <Pressable
+            style={styles.editButton}
+            onPress={() => openEditScreen(item)}
+          >
+            <Text style={styles.editButtonText}>Edit</Text>
+          </Pressable>
+
+          <Pressable
+            style={styles.deleteButton}
+            onPress={() => confirmDelete(item)}
+          >
+            <Text style={styles.deleteButtonText}>Delete</Text>
+          </Pressable>
+        </View>
+      </View>
+    );
+  }
+
   return (
-    <ScreenContainer>
-      <SectionHeading
-        title="My Pantry"
-        subtitle="Manage all your grocery items in one place."
+    <SafeAreaView style={styles.container} edges={["bottom"]}>
+      <FlatList
+        data={filteredItems}
+        keyExtractor={(item) => String(item.id)}
+        renderItem={renderItem}
+        contentContainerStyle={styles.listContent}
+        showsVerticalScrollIndicator={false}
+        ListHeaderComponent={
+          <View>
+            <View style={styles.header}>
+              <View>
+                <Text style={styles.heading}>My Pantry</Text>
+
+                <Text style={styles.subtitle}>
+                  {items.length} active grocery items
+                </Text>
+              </View>
+
+              <Pressable style={styles.addButton} onPress={openAddScreen}>
+                <Text style={styles.addButtonText}>+ Add Grocery</Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.searchContainer}>
+              <TextInput
+                style={styles.searchInput}
+                placeholder="Search groceries..."
+                placeholderTextColor={colors.muted}
+                value={searchQuery}
+                onChangeText={setSearchQuery}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            </View>
+          </View>
+        }
+        ListEmptyComponent={
+          isLoading ? null : (
+            <View style={styles.emptyContainer}>
+              <Text style={styles.emptyTitle}>
+                {searchQuery.trim()
+                  ? "No groceries found"
+                  : "Your pantry is empty"}
+              </Text>
+
+              <Text style={styles.emptyDescription}>
+                {searchQuery.trim()
+                  ? `No groceries match "${searchQuery}". Try another name.`
+                  : "Add your first grocery to start managing your food inventory."}
+              </Text>
+
+              {!searchQuery.trim() && (
+                <Pressable style={styles.addButton} onPress={openAddScreen}>
+                  <Text style={styles.addButtonText}>
+                    Add Your First Grocery
+                  </Text>
+                </Pressable>
+              )}
+            </View>
+          )
+        }
+        ListFooterComponent={
+          error ? <Text style={styles.errorText}>{error}</Text> : null
+        }
       />
 
-      <AppButton
-        title="+ Add New Item"
-        onPress={() => navigation.navigate("AddGrocery")}
-      />
-
-      <Text style={[styles.empty, { color: colors.muted }]}>
-        Your pantry is empty.
-        {"\n\n"}
-        Add your first grocery item to get started.
-      </Text>
-    </ScreenContainer>
+      {isLoading && (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={styles.loadingText}>Loading pantry...</Text>
+        </View>
+      )}
+    </SafeAreaView>
   );
 }
 
-const styles = StyleSheet.create({
-  empty: {
-    textAlign: "center",
-    fontSize: 15,
-    lineHeight: 24,
-    marginTop: 80,
-  },
-});
+function createStyles(colors: {
+  background: string;
+  surface: string;
+  text: string;
+  muted: string;
+  primary: string;
+  border: string;
+  tabInactive: string;
+}) {
+  return StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: colors.background,
+    },
+    listContent: {
+      padding: 18,
+      paddingBottom: 35,
+      flexGrow: 1,
+    },
+    header: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      flexWrap: "wrap",
+      gap: 12,
+      marginBottom: 20,
+    },
+    heading: {
+      fontSize: 24,
+      fontWeight: "700",
+      color: colors.text,
+    },
+    subtitle: {
+      fontSize: 13,
+      color: colors.muted,
+      marginTop: 4,
+    },
+    addButton: {
+      backgroundColor: colors.primary,
+      paddingHorizontal: 16,
+      paddingVertical: 11,
+      borderRadius: 9,
+    },
+    addButtonText: {
+      color: "#FFFFFF",
+      fontSize: 14,
+      fontWeight: "600",
+    },
+    itemPhoto: {
+      width: 76,
+      height: 76,
+      borderRadius: 10,
+      backgroundColor: colors.border,
+    },
+
+    photoFallback: {
+      width: 76,
+      height: 76,
+      borderRadius: 10,
+      backgroundColor: colors.background,
+      borderWidth: 1,
+      borderColor: colors.border,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+
+    photoFallbackText: {
+      fontSize: 10,
+      color: colors.muted,
+    },
+    card: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: 12,
+      padding: 16,
+      borderRadius: 12,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+      marginBottom: 12,
+    },
+    itemDetails: {
+      flex: 1,
+      gap: 5,
+    },
+    itemName: {
+      fontSize: 17,
+      fontWeight: "700",
+      color: colors.text,
+    },
+    itemInfo: {
+      fontSize: 13,
+      color: colors.muted,
+    },
+    expiry: {
+      fontSize: 13,
+      fontWeight: "600",
+      color: colors.primary,
+      marginTop: 3,
+    },
+    actions: {
+      gap: 8,
+    },
+    editButton: {
+      backgroundColor: colors.primary,
+      paddingHorizontal: 15,
+      paddingVertical: 8,
+      borderRadius: 7,
+      alignItems: "center",
+    },
+    editButtonText: {
+      color: "#FFFFFF",
+      fontWeight: "600",
+    },
+    deleteButton: {
+      borderWidth: 1,
+      borderColor: "#DC2626",
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      borderRadius: 7,
+      alignItems: "center",
+    },
+    deleteButtonText: {
+      color: "#DC2626",
+      fontWeight: "600",
+    },
+    emptyContainer: {
+      flex: 1,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 25,
+      paddingVertical: 60,
+      gap: 12,
+    },
+    emptyTitle: {
+      fontSize: 19,
+      fontWeight: "700",
+      color: colors.text,
+      textAlign: "center",
+    },
+    emptyDescription: {
+      fontSize: 14,
+      color: colors.muted,
+      textAlign: "center",
+      lineHeight: 21,
+    },
+    loadingContainer: {
+      position: "absolute",
+      top: 0,
+      bottom: 0,
+      left: 0,
+      right: 0,
+      justifyContent: "center",
+      alignItems: "center",
+      backgroundColor: colors.background,
+    },
+    loadingText: {
+      color: colors.text,
+      marginTop: 10,
+    },
+    errorText: {
+      color: "#DC2626",
+      textAlign: "center",
+      padding: 12,
+    },
+    searchContainer: {
+      marginBottom: 18,
+    },
+
+    searchInput: {
+      height: 48,
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      paddingHorizontal: 15,
+      fontSize: 15,
+      color: colors.text,
+      backgroundColor: colors.surface,
+    },
+  });
+}

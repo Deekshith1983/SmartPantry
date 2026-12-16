@@ -22,7 +22,15 @@
       "favicon": "./assets/favicon.png"
     },
     "plugins": [
-      "expo-status-bar"
+      "expo-sqlite",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Smart Pantry needs access to your photos so you can attach grocery images.",
+          "cameraPermission": "Smart Pantry needs camera access so you can photograph your groceries.",
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }
