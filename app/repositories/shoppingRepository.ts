@@ -6,6 +6,7 @@ import type {
   CreateShoppingList,
   CreateShoppingListItem,
 } from "../models/shoppingList";
+import { notifyPantryChanged } from "../utils/pantryEvents";
 
 // Get all shopping lists
 export async function getShoppingLists(
@@ -199,6 +200,8 @@ export async function movePurchasedShoppingItemToPantry(
       throw new Error("Unable to link shopping item to pantry.");
     }
   });
+
+  notifyPantryChanged();
 
   return pantryItemId;
 }

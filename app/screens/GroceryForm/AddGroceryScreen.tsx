@@ -40,6 +40,10 @@ import {
 import * as ImagePicker from "expo-image-picker";
 
 import { saveGroceryPhoto, deleteGroceryPhoto } from "../../utils/imageStorage";
+import ProductSearch from "../../components/common/grocery/ProductSearch";
+import type { GroceryProduct } from "../../services/openFoodFactsServices";
+import { getAppPreferences } from "../../services/preferenceService";
+import { scheduleExpiryNotifications } from "../../services/notificationService";
 
 type Props = NativeStackScreenProps<RootStackParamList, "AddGrocery">;
 
@@ -167,7 +171,13 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
         setIsLoadingExisting(true);
         setLoadError("");
 
-        const item = await getPantryItemById(db, itemId);
+        const currentItemId = itemId;
+
+        if (currentItemId === undefined) {
+          return;
+        }
+
+        const item = await getPantryItemById(db, currentItemId);
 
         if (!item) {
           throw new Error("Grocery item was not found.");
@@ -226,6 +236,38 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
     }));
   }
 
+  function handleProductSelect(product: GroceryProduct) {
+    const quantityMatch = product.quantity.match(
+      /(\d+(?:\.\d+)?)\s*(kg|g|ml|l|pcs|pack|bottle)?/i,
+    );
+
+    const quantity = quantityMatch ? quantityMatch[1] : "1";
+
+    const rawUnit = quantityMatch?.[2]?.toLowerCase();
+
+    const unitMap: Record<string, string> = {
+      kg: "kg",
+      g: "g",
+      ml: "ml",
+      l: "L",
+      pcs: "pcs",
+      pack: "pack",
+      bottle: "bottle",
+    };
+
+    const unit = rawUnit ? (unitMap[rawUnit] ?? "pcs") : "pcs";
+
+    updateField("name", product.name);
+    updateField("quantity", quantity);
+    updateField("unit", unit);
+    updateField("category", product.category);
+
+    Alert.alert(
+      "Product Selected",
+      `${product.name} details have been added to the form. Please review them before saving.`,
+    );
+  }
+
   function validateForm(): boolean {
     const newErrors: FormErrors = {};
 
@@ -276,18 +318,16 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
     }
 
     let newlySavedPhotoUri: string | null = null;
+    let notificationWarning: string | null = null;
 
     try {
       setIsSaving(true);
 
       let finalPhotoUri = originalPhotoUri;
 
-      // A null selection means the user removed the photo.
       if (!selectedPhotoUri) {
         finalPhotoUri = null;
-      }
-      // Copy a newly selected temporary image into permanent storage.
-      else if (selectedPhotoUri !== originalPhotoUri) {
+      } else if (selectedPhotoUri !== originalPhotoUri) {
         newlySavedPhotoUri = await saveGroceryPhoto(
           selectedPhotoUri,
           selectedPhotoName,
@@ -313,8 +353,27 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
         await addPantryItem(db, groceryData);
       }
 
-      // Delete the previous image only after the database
-      // successfully points to the new image.
+      // Refresh expiry notifications.
+      try {
+        const preferences = await getAppPreferences();
+
+        await scheduleExpiryNotifications(
+          db,
+          preferences.expiryRemindersEnabled,
+          preferences.expiryReminderDays,
+        );
+      } catch (error) {
+        console.error(
+          "Grocery saved, but expiry reminders could not refresh:",
+          error,
+        );
+        notificationWarning =
+          error instanceof Error
+            ? error.message
+            : "Expiry reminders could not be refreshed.";
+      }
+
+      // Delete the previous image after successful database update.
       if (originalPhotoUri && originalPhotoUri !== finalPhotoUri) {
         deleteGroceryPhoto(originalPhotoUri);
       }
@@ -322,13 +381,16 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
       navigation.goBack();
 
       Alert.alert(
-        "Success",
-        isEditing
-          ? "Grocery updated successfully."
-          : "Grocery added successfully.",
+        notificationWarning
+          ? "Grocery saved, reminders unavailable"
+          : "Success",
+        notificationWarning
+          ? `The grocery was saved, but expiry reminders could not be updated. ${notificationWarning}`
+          : isEditing
+            ? "Grocery updated successfully."
+            : "Grocery added successfully.",
       );
     } catch (error) {
-      // Remove a newly copied image if saving the database failed.
       if (newlySavedPhotoUri) {
         deleteGroceryPhoto(newlySavedPhotoUri);
       }
@@ -500,6 +562,9 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           <Text style={styles.description}>
             Keep track of what you buy and when it expires.
           </Text>
+          <View style={styles.productSearchSection}>
+            {!isEditing && <ProductSearch onSelect={handleProductSelect} />}
+          </View>
 
           {/* Grocery name */}
           <View style={styles.field}>
@@ -966,6 +1031,12 @@ function createStyles(colors: {
       justifyContent: "center",
       padding: 20,
       gap: 20,
+    },
+    productSearchSection: {
+      paddingBottom: 8,
+      borderBottomWidth: 1,
+      borderBottomColor: colors.border,
+      gap: 12,
     },
   });
 }

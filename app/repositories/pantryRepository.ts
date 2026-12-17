@@ -6,6 +6,9 @@ import type {
   UpdatePantryItem,
 } from "../models/pantryItem";
 
+import type { PantryItemStatus } from "../models/pantryItem";
+import { notifyPantryChanged } from "../utils/pantryEvents";
+
 export async function addPantryItem(
   db: SQLiteDatabase,
   item: CreatePantryItem,
@@ -38,6 +41,8 @@ export async function addPantryItem(
       now,
     ],
   );
+
+  notifyPantryChanged();
 
   return result.lastInsertRowId;
 }
@@ -99,6 +104,8 @@ export async function updatePantryItem(
      WHERE id = ?`,
     [...values, new Date().toISOString(), id],
   );
+
+  notifyPantryChanged();
 }
 
 export async function deletePantryItem(
@@ -106,4 +113,41 @@ export async function deletePantryItem(
   id: number,
 ): Promise<void> {
   await db.runAsync("DELETE FROM pantry_items WHERE id = ?", [id]);
+  notifyPantryChanged();
+}
+
+export async function getPantryStatistics(db: SQLiteDatabase) {
+  const result = await db.getFirstAsync<{
+    total: number;
+    active: number;
+    consumed: number;
+    wasted: number;
+  }>(
+    `SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END) AS active,
+      SUM(CASE WHEN status = 'consumed' THEN 1 ELSE 0 END) AS consumed,
+      SUM(CASE WHEN status = 'wasted' THEN 1 ELSE 0 END) AS wasted
+    FROM pantry_items`,
+  );
+
+  return {
+    total: result?.total ?? 0,
+    active: result?.active ?? 0,
+    consumed: result?.consumed ?? 0,
+    wasted: result?.wasted ?? 0,
+  };
+}
+
+export async function getPantryItemsByStatus(
+  db: SQLiteDatabase,
+  status: PantryItemStatus,
+): Promise<PantryItem[]> {
+  return db.getAllAsync<PantryItem>(
+    `SELECT * FROM pantry_items
+     WHERE status = ?
+     ORDER BY updated_at DESC
+     LIMIT 5`,
+    [status],
+  );
 }

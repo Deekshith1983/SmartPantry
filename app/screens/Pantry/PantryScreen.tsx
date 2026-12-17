@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 
 import {
   ActivityIndicator,
@@ -29,6 +29,7 @@ import type { PantryItem } from "../../models/pantryItem";
 import {
   deletePantryItem,
   getPantryItems,
+  updatePantryItem,
 } from "../../repositories/pantryRepository";
 
 import {
@@ -36,6 +37,7 @@ import {
   formatDateForDisplay,
   parseDatabaseDate,
 } from "../../utils/dateUtils";
+import { subscribeToPantryChanges } from "../../utils/pantryEvents";
 
 export default function PantryScreen() {
   const db = useSQLiteContext();
@@ -74,43 +76,57 @@ export default function PantryScreen() {
     "Purchase Date",
   ];
 
-  // Reload pantry whenever this tab becomes active.
+  const loadPantry = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        setIsLoading(true);
+        setError("");
+
+        const data = await getPantryItems(db);
+
+        if (isActive()) {
+          setItems(data);
+        }
+      } catch (err) {
+        if (isActive()) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load pantry items.",
+          );
+        }
+      } finally {
+        if (isActive()) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [db],
+  );
+
   useFocusEffect(
     useCallback(() => {
       let isActive = true;
 
-      async function loadPantry() {
-        try {
-          setIsLoading(true);
-          setError("");
-
-          const data = await getPantryItems(db);
-
-          if (isActive) {
-            setItems(data);
-          }
-        } catch (err) {
-          if (isActive) {
-            setError(
-              err instanceof Error
-                ? err.message
-                : "Unable to load pantry items.",
-            );
-          }
-        } finally {
-          if (isActive) {
-            setIsLoading(false);
-          }
-        }
-      }
-
-      loadPantry();
+      void loadPantry(() => isActive);
 
       return () => {
         isActive = false;
       };
-    }, [db]),
+    }, [loadPantry]),
   );
+
+  useEffect(() => {
+    let isActive = true;
+    const unsubscribe = subscribeToPantryChanges(() => {
+      void loadPantry(() => isActive);
+    });
+
+    return () => {
+      isActive = false;
+      unsubscribe();
+    };
+  }, [loadPantry]);
 
   const today = formatDateForDatabase(new Date());
 
@@ -202,6 +218,48 @@ export default function PantryScreen() {
     );
   }
 
+  function confirmStatusChange(
+    item: PantryItem,
+    status: "consumed" | "wasted",
+  ) {
+    const action = status === "consumed" ? "Consumed" : "Wasted";
+
+    Alert.alert(
+      `Mark as ${action}`,
+      `Are you sure you want to mark ${item.name} as ${action.toLowerCase()}?`,
+      [
+        {
+          text: "Cancel",
+          style: "cancel",
+        },
+        {
+          text: `Mark ${action}`,
+          onPress: async () => {
+            try {
+              await updatePantryItem(db, item.id, { status });
+
+              setItems((previous) =>
+                previous.filter((current) => current.id !== item.id),
+              );
+
+              Alert.alert(
+                "Success",
+                `${item.name} marked as ${action.toLowerCase()}.`,
+              );
+            } catch (err) {
+              Alert.alert(
+                "Error",
+                err instanceof Error
+                  ? err.message
+                  : "Unable to update grocery status.",
+              );
+            }
+          },
+        },
+      ],
+    );
+  }
+
   const styles = createStyles(colors);
 
   function renderItem({ item }: { item: PantryItem }) {
@@ -239,6 +297,20 @@ export default function PantryScreen() {
             onPress={() => openEditScreen(item)}
           >
             <Text style={styles.editButtonText}>Edit</Text>
+          </Pressable>
+
+          <Pressable
+            style={styles.consumedButton}
+            onPress={() => confirmStatusChange(item, "consumed")}
+          >
+            <Text style={styles.statusButtonText}>Consumed</Text>
+          </Pressable>
+
+          <Pressable
+            style={styles.wastedButton}
+            onPress={() => confirmStatusChange(item, "wasted")}
+          >
+            <Text style={styles.statusButtonText}>Wasted</Text>
           </Pressable>
 
           <Pressable
@@ -389,7 +461,7 @@ export default function PantryScreen() {
           </View>
         }
         ListEmptyComponent={
-          isLoading ? null : (
+          isLoading ? undefined : (
             <View style={styles.emptyContainer}>
               <Text style={styles.emptyTitle}>
                 {searchQuery.trim() ||
@@ -420,11 +492,11 @@ export default function PantryScreen() {
           )
         }
         ListFooterComponent={
-          error ? <Text style={styles.errorText}>{error}</Text> : null
+          error ? <Text style={styles.errorText}>{error}</Text> : undefined
         }
       />
 
-      {isLoading && (
+      {isLoading && items.length === 0 && (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={styles.loadingText}>Loading pantry...</Text>
@@ -656,6 +728,27 @@ function createStyles(colors: {
     },
     sortSection: {
       marginBottom: 18,
+    },
+    consumedButton: {
+      backgroundColor: "#16A34A",
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 7,
+      alignItems: "center",
+    },
+
+    wastedButton: {
+      backgroundColor: "#DC2626",
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      borderRadius: 7,
+      alignItems: "center",
+    },
+
+    statusButtonText: {
+      color: "#FFFFFF",
+      fontWeight: "600",
+      fontSize: 12,
     },
   });
 }

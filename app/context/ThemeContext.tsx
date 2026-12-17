@@ -1,10 +1,14 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 
 import type { ReactNode } from "react";
 
 import { lightColors, darkColors } from "../theme/colors";
-
 import type { ThemeColors } from "../theme/colors";
+
+import {
+  getAppPreferences,
+  saveThemePreference,
+} from "../services/preferenceService";
 
 type ThemeContextType = {
   isDark: boolean;
@@ -20,6 +24,30 @@ type ThemeProviderProps = {
 
 export function ThemeProvider({ children }: ThemeProviderProps) {
   const [isDark, setIsDark] = useState(false);
+  const [isLoaded, setIsLoaded] = useState(false);
+
+  useEffect(() => {
+    async function loadTheme() {
+      try {
+        const preferences = await getAppPreferences();
+        setIsDark(preferences.isDark);
+      } catch (error) {
+        console.error("Unable to load theme preference:", error);
+      } finally {
+        setIsLoaded(true);
+      }
+    }
+
+    loadTheme();
+  }, []);
+
+  useEffect(() => {
+    if (!isLoaded) return;
+
+    saveThemePreference(isDark).catch((error) => {
+      console.error("Unable to save theme preference:", error);
+    });
+  }, [isDark, isLoaded]);
 
   const toggleTheme = () => {
     setIsDark((previous) => !previous);
@@ -28,13 +56,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const colors = isDark ? darkColors : lightColors;
 
   return (
-    <ThemeContext.Provider
-      value={{
-        isDark,
-        colors,
-        toggleTheme,
-      }}
-    >
+    <ThemeContext.Provider value={{ isDark, colors, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

@@ -30,7 +30,8 @@
           "cameraPermission": "Smart Pantry needs camera access so you can photograph your groceries.",
           "microphonePermission": false
         }
-      ]
+      ],
+      "expo-secure-store"
     ]
   }
 }

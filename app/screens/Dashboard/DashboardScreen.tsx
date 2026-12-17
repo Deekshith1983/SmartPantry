@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import {
   View,
   Text,
@@ -21,6 +21,7 @@ import {
   formatDateForDisplay,
   parseDatabaseDate,
 } from "../../utils/dateUtils";
+import { subscribeToPantryChanges } from "../../utils/pantryEvents";
 
 import ScreenContainer from "../../components/common/ScreenContainer";
 import SectionHeading from "../../components/common/SectionHeading";
@@ -55,41 +56,57 @@ export default function DashboardScreen() {
 
   const navigation = useNavigation<DashboardNavigationProp>();
 
+  const loadDashboardData = useCallback(
+    async (isActive: () => boolean = () => true) => {
+      try {
+        setIsLoading(true);
+        setError("");
+
+        const data = await getPantryItems(db);
+
+        if (isActive()) {
+          setItems(data);
+        }
+      } catch (err) {
+        if (isActive()) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load Dashboard Data",
+          );
+        }
+      } finally {
+        if (isActive()) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [db],
+  );
+
   useFocusEffect(
     useCallback(() => {
       let isActive = true;
 
-      async function loadDashboardData() {
-        try {
-          setIsLoading(true);
-          setError("");
-
-          const data = await getPantryItems(db);
-
-          if (isActive) {
-            setItems(data);
-          }
-        } catch (err) {
-          if (isActive) {
-            setError(
-              err instanceof Error
-                ? err.message
-                : "Unable to load Dashboard Data",
-            );
-          }
-        } finally {
-          if (isActive) {
-            setIsLoading(false);
-          }
-        }
-      }
-      loadDashboardData();
+      void loadDashboardData(() => isActive);
 
       return () => {
         isActive = false;
       };
-    }, [db]),
+    }, [loadDashboardData]),
   );
+
+  useEffect(() => {
+    let isActive = true;
+    const unsubscribe = subscribeToPantryChanges(() => {
+      void loadDashboardData(() => isActive);
+    });
+
+    return () => {
+      isActive = false;
+      unsubscribe();
+    };
+  }, [loadDashboardData]);
 
   const today = formatDateForDatabase(new Date());
 
