@@ -148,13 +148,14 @@ export default function ProductSearch({ onSelect }: Props) {
               Category: {product.category}
             </Text>
 
-            {product.quantity && product.unit ? (
+            {product.netWeight && product.netWeightUnit ? (
               <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Suggested quantity: {product.quantity} {product.unit}
+                Net weight per pack: {product.netWeight} {product.netWeightUnit} ·{" "}
+                {product.packageUnit}
               </Text>
             ) : (
               <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Quantity unavailable. You can enter it manually.
+                Counted per {product.packageUnit}. Net weight unavailable.
               </Text>
             )}
 

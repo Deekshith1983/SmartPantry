@@ -29,9 +29,12 @@ import type { RootStackParamList } from "../../navigation/types";
 
 import {
   addPantryItem,
+  findMatchingActiveBatch,
   getPantryItemById,
   updatePantryItem,
 } from "../../repositories/pantryRepository";
+
+import type { PantryItem } from "../../models/pantryItem";
 
 import {
   formatDateForDatabase,
@@ -39,9 +42,23 @@ import {
   parseDatabaseDate,
 } from "../../utils/dateUtils";
 
+import {
+  NET_WEIGHT_UNITS,
+  PACKAGE_UNITS,
+  formatNetWeight,
+  formatPackCount,
+  normalizeBatchCode,
+  normalizeNetWeightUnit,
+  normalizePackageUnit,
+  parsePackageQuantity,
+  roundQuantity,
+} from "../../utils/inventoryUtils";
+
 import { saveGroceryPhoto, deleteGroceryPhoto } from "../../utils/imageStorage";
 
 import ProductSearch from "../../components/common/grocery/ProductSearch";
+
+import QuantityStepper from "../../components/common/QuantityStepper";
 
 import type { GroceryProduct } from "../../services/openFoodFactsServices";
 
@@ -53,9 +70,16 @@ type Props = NativeStackScreenProps<RootStackParamList, "AddGrocery">;
 
 type FormValues = {
   name: string;
+  /** Whole number of packages/units (e.g. "2"). */
   quantity: string;
+  /** Package type (e.g. "pack", "bottle", "pcs", "box", "bag"). */
   unit: string;
+  /** Optional net weight/volume of ONE package (e.g. "35"). */
+  netWeight: string;
+  /** Measurement unit for netWeight (e.g. "g", "kg", "ml", "L"). */
+  netWeightUnit: string;
   category: string;
+  batchCode: string;
   purchaseDate: Date;
   expiryDate: Date;
 };
@@ -79,7 +103,7 @@ type DatePickerType = "purchase" | "expiry" | null;
 
 type ProductFieldLocks = {
   name: boolean;
-  quantity: boolean;
+  netWeight: boolean;
   unit: boolean;
   category: boolean;
 };
@@ -96,7 +120,8 @@ const categories = [
   "Other",
 ];
 
-const units = ["pcs", "kg", "g", "L", "ml", "pack", "bottle"];
+const units: string[] = [...PACKAGE_UNITS];
+const netWeightUnits: string[] = [...NET_WEIGHT_UNITS];
 
 function createInitialForm(): FormValues {
   const today = new Date();
@@ -107,8 +132,11 @@ function createInitialForm(): FormValues {
   return {
     name: "",
     quantity: "1",
-    unit: "pcs",
+    unit: "pack",
+    netWeight: "",
+    netWeightUnit: "g",
     category: "Other",
+    batchCode: "",
     purchaseDate: today,
     expiryDate: expiry,
   };
@@ -143,11 +171,13 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
   const [productFieldLocks, setProductFieldLocks] = useState<ProductFieldLocks>(
     {
       name: false,
-      quantity: false,
+      netWeight: false,
       unit: false,
       category: false,
     },
   );
+
+  const [matchingBatch, setMatchingBatch] = useState<PantryItem | null>(null);
 
   const [activeDatePicker, setActiveDatePicker] =
     useState<DatePickerType>(null);
@@ -210,9 +240,15 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           type: "LOAD",
           payload: {
             name: item.name,
-            quantity: String(item.quantity),
-            unit: item.unit,
+            quantity: String(Math.max(1, Math.round(item.quantity))),
+            unit: normalizePackageUnit(item.unit),
+            netWeight:
+              item.net_weight !== null && item.net_weight !== undefined
+                ? String(item.net_weight)
+                : "",
+            netWeightUnit: normalizeNetWeightUnit(item.net_weight_unit) ?? "g",
             category: item.category,
+            batchCode: item.batch_code ?? "",
             purchaseDate: parseDatabaseDate(item.purchase_date),
             expiryDate: parseDatabaseDate(item.expiry_date),
           },
@@ -240,6 +276,79 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
     };
   }, [db, itemId]);
 
+  const parsedNetWeight =
+    form.netWeight.trim() !== "" &&
+    Number.isFinite(Number(form.netWeight)) &&
+    Number(form.netWeight) > 0
+      ? roundQuantity(Number(form.netWeight))
+      : null;
+
+  const parsedNetWeightUnit =
+    parsedNetWeight !== null
+      ? normalizeNetWeightUnit(form.netWeightUnit)
+      : null;
+
+  const formattedNetWeight = formatNetWeight(
+    parsedNetWeight,
+    parsedNetWeightUnit,
+  );
+
+  const parsedPackCount = parsePackageQuantity(form.quantity);
+
+  useEffect(() => {
+    if (isEditing) {
+      setMatchingBatch(null);
+      return;
+    }
+
+    const trimmedName = form.name.trim();
+    if (!trimmedName || !form.category || !form.unit) {
+      setMatchingBatch(null);
+      return;
+    }
+
+    let isActive = true;
+    const expiryDate = formatDateForDatabase(form.expiryDate);
+
+    async function checkMatch() {
+      try {
+        const match = await findMatchingActiveBatch(db, {
+          name: trimmedName,
+          category: form.category,
+          unit: form.unit,
+          net_weight: parsedNetWeight,
+          net_weight_unit: parsedNetWeightUnit,
+          expiry_date: expiryDate,
+          batch_code: form.batchCode,
+        });
+
+        if (isActive) {
+          setMatchingBatch(match);
+        }
+      } catch {
+        if (isActive) {
+          setMatchingBatch(null);
+        }
+      }
+    }
+
+    void checkMatch();
+
+    return () => {
+      isActive = false;
+    };
+  }, [
+    db,
+    isEditing,
+    form.name,
+    form.category,
+    form.unit,
+    parsedNetWeight,
+    parsedNetWeightUnit,
+    form.expiryDate,
+    form.batchCode,
+  ]);
+
   function updateField<K extends keyof FormValues>(
     field: K,
     value: FormValues[K],
@@ -256,21 +365,54 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
     }));
   }
 
+  function adjustQuantity(amount: number) {
+    const current = Number(form.quantity);
+    const base =
+      Number.isFinite(current) && current >= 1 ? Math.floor(current) : 1;
+    const nextQuantity = Math.max(1, base + amount);
+
+    updateField("quantity", String(nextQuantity));
+  }
+
+  function clearSelectedProduct() {
+    setProductFieldLocks({
+      name: false,
+      netWeight: false,
+      unit: false,
+      category: false,
+    });
+    updateField("netWeight", "");
+    updateField("netWeightUnit", "g");
+    updateField("quantity", "1");
+  }
+
   /**
    * Fills the grocery form using the selected MyFoodData result.
    *
-   * Quantity and unit are separate form fields.
-   * Dates and photo selection are deliberately untouched.
+   * API measurements (e.g. "35 g") are stored strictly as net weight per pack.
+   * Quantity always tracks whole packages and defaults to 1.
    */
   function handleProductSelect(product: GroceryProduct) {
+    const hasNetWeight =
+      product.netWeightProvided &&
+      Boolean(product.netWeight) &&
+      Number.isFinite(Number(product.netWeight)) &&
+      Number(product.netWeight) > 0;
+    const normalizedApiNetWeightUnit = normalizeNetWeightUnit(
+      product.netWeightUnit,
+    );
+    const packageUnit = normalizePackageUnit(product.packageUnit);
+
     updateField("name", product.name);
+    updateField("quantity", "1");
+    updateField("unit", units.includes(packageUnit) ? packageUnit : "pack");
 
-    if (product.quantityProvided && product.quantity) {
-      updateField("quantity", product.quantity);
-    }
-
-    if (product.unitProvided && units.includes(product.unit)) {
-      updateField("unit", product.unit);
+    if (hasNetWeight && normalizedApiNetWeightUnit) {
+      updateField("netWeight", product.netWeight);
+      updateField("netWeightUnit", normalizedApiNetWeightUnit);
+    } else {
+      updateField("netWeight", "");
+      updateField("netWeightUnit", "g");
     }
 
     if (categories.includes(product.category)) {
@@ -279,14 +421,16 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
 
     setProductFieldLocks({
       name: true,
-      quantity: product.quantityProvided && Boolean(product.quantity),
-      unit: product.unitProvided && units.includes(product.unit),
+      netWeight: hasNetWeight && Boolean(normalizedApiNetWeightUnit),
+      unit: true,
       category: product.categoryLocked,
     });
 
     Alert.alert(
       "Product Selected",
-      `${product.name} has been selected. Matched product details are locked; fields without a match can be entered manually.`,
+      hasNetWeight && normalizedApiNetWeightUnit
+        ? `${product.name} (${product.netWeight} ${normalizedApiNetWeightUnit} per ${packageUnit}) selected. Use + and − to set the number of ${packageUnit}s.`
+        : `${product.name} selected. Use + and − to set the number of ${packageUnit}s.`,
     );
   }
 
@@ -297,18 +441,19 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
       newErrors.name = "Grocery name is required.";
     }
 
-    const quantity = Number(form.quantity);
+    if (parsePackageQuantity(form.quantity) === null) {
+      newErrors.quantity = "Enter a whole number of packages (minimum 1).";
+    }
 
-    if (
-      form.quantity.trim() === "" ||
-      !Number.isFinite(quantity) ||
-      quantity <= 0
-    ) {
-      newErrors.quantity = "Enter a quantity greater than zero.";
+    if (form.netWeight.trim() !== "") {
+      const weight = Number(form.netWeight);
+      if (!Number.isFinite(weight) || weight <= 0) {
+        newErrors.netWeight = "Net weight must be greater than zero.";
+      }
     }
 
     if (!form.unit) {
-      newErrors.unit = "Please select a unit.";
+      newErrors.unit = "Please select a package type.";
     }
 
     if (!form.category) {
@@ -341,6 +486,8 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
 
     let newlySavedPhotoUri: string | null = null;
     let notificationWarning: string | null = null;
+    let mergedIntoExistingBatch = false;
+    let mergedTotalQuantity = 0;
 
     try {
       setIsSaving(true);
@@ -359,20 +506,31 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
         finalPhotoUri = newlySavedPhotoUri;
       }
 
+      const packageCount = parsePackageQuantity(form.quantity) ?? 1;
+
       const groceryData = {
         name: form.name.trim(),
-        quantity: Number(form.quantity),
+        quantity: packageCount,
         unit: form.unit,
         category: form.category,
         purchase_date: formatDateForDatabase(form.purchaseDate),
         expiry_date: formatDateForDatabase(form.expiryDate),
+        batch_code: normalizeBatchCode(form.batchCode),
+        net_weight: parsedNetWeight,
+        net_weight_unit: parsedNetWeightUnit,
         photo_uri: finalPhotoUri,
       };
 
       if (itemId !== undefined) {
         await updatePantryItem(db, itemId, groceryData);
       } else {
-        await addPantryItem(db, groceryData);
+        const result = await addPantryItem(db, groceryData);
+        mergedIntoExistingBatch = result.merged;
+        mergedTotalQuantity = result.totalQuantity;
+        if (result.merged && !result.photoAttached && newlySavedPhotoUri) {
+          deleteGroceryPhoto(newlySavedPhotoUri);
+          newlySavedPhotoUri = null;
+        }
       }
 
       try {
@@ -409,7 +567,9 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           ? `The grocery was saved, but expiry reminders could not be updated. ${notificationWarning}`
           : isEditing
             ? "Grocery updated successfully."
-            : "Grocery added successfully.",
+            : mergedIntoExistingBatch
+              ? `Matching pantry batch updated. Total available: ${formatPackCount(mergedTotalQuantity, form.unit)}.`
+              : "Grocery added successfully.",
       );
     } catch (error) {
       if (newlySavedPhotoUri) {
@@ -589,14 +749,24 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           </View>
 
           <View style={styles.field}>
-            <Text style={styles.label}>Grocery name *</Text>
+            <View style={styles.labelRow}>
+              <Text style={styles.label}>Grocery name *</Text>
+              {(productFieldLocks.name ||
+                productFieldLocks.netWeight ||
+                productFieldLocks.unit ||
+                productFieldLocks.category) && (
+                <Pressable onPress={clearSelectedProduct}>
+                  <Text style={styles.clearLockText}>Clear product lock</Text>
+                </Pressable>
+              )}
+            </View>
 
             <TextInput
               style={[
                 styles.input,
                 productFieldLocks.name && styles.disabledInput,
               ]}
-              placeholder="e.g. Milk, Apples, Rice"
+              placeholder="e.g. Britannia White Bread, Milk, Eggs"
               placeholderTextColor={colors.muted}
               value={form.name}
               onChangeText={(value) => updateField("name", value)}
@@ -611,63 +781,127 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           </View>
 
           <View style={styles.field}>
-            <Text style={styles.label}>Quantity *</Text>
+            <Text style={styles.label}>
+              {form.unit === "pack"
+                ? "Number of packs *"
+                : `Quantity (${form.unit}) *`}
+            </Text>
 
-            <View style={styles.quantityRow}>
-              <TextInput
-                style={[
-                  styles.input,
-                  styles.quantityInput,
-                  productFieldLocks.quantity && styles.disabledInput,
-                ]}
-                placeholder="e.g. 2"
-                placeholderTextColor={colors.muted}
-                value={form.quantity}
-                onChangeText={(value) => updateField("quantity", value)}
-                editable={!productFieldLocks.quantity}
-                accessibilityState={{
-                  disabled: productFieldLocks.quantity,
-                }}
-                keyboardType="decimal-pad"
-                returnKeyType="done"
-              />
-
-              <View style={styles.unitContainer}>
-                {units.map((unit) => {
-                  const selected = form.unit === unit;
-
-                  return (
-                    <Pressable
-                      key={unit}
-                      onPress={() => updateField("unit", unit)}
-                      style={[
-                        styles.chip,
-                        selected && styles.selectedChip,
-                        productFieldLocks.unit && styles.disabledChip,
-                      ]}
-                      disabled={productFieldLocks.unit}
-                      accessibilityRole="button"
-                      accessibilityState={{
-                        selected,
-                        disabled: productFieldLocks.unit,
-                      }}
-                    >
-                      <Text
-                        style={[
-                          styles.chipText,
-                          selected && styles.selectedChipText,
-                        ]}
-                      >
-                        {unit}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </View>
+            <QuantityStepper
+              value={form.quantity}
+              onChangeValue={(value) => updateField("quantity", value)}
+              onDecrement={() => adjustQuantity(-1)}
+              onIncrement={() => adjustQuantity(1)}
+              min={1}
+              editable
+              placeholder="1"
+              decreaseLabel="Decrease number of packages"
+              increaseLabel="Increase number of packages"
+            />
 
             {renderError(errors.quantity)}
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label}>Package type *</Text>
+
+            <View style={styles.unitContainer}>
+              {units.map((unit) => {
+                const selected = form.unit === unit;
+
+                return (
+                  <Pressable
+                    key={unit}
+                    onPress={() => updateField("unit", unit)}
+                    style={[
+                      styles.chip,
+                      selected && styles.selectedChip,
+                      productFieldLocks.unit && styles.disabledChip,
+                    ]}
+                    disabled={productFieldLocks.unit}
+                    accessibilityRole="button"
+                    accessibilityState={{
+                      selected,
+                      disabled: productFieldLocks.unit,
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.chipText,
+                        selected && styles.selectedChipText,
+                      ]}
+                    >
+                      {unit}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
             {renderError(errors.unit)}
+          </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label}>
+              Net weight per {form.unit === "pcs" ? "unit" : form.unit}{" "}
+              (optional)
+            </Text>
+
+            {productFieldLocks.netWeight && formattedNetWeight ? (
+              <View style={[styles.input, styles.disabledInput]}>
+                <Text style={styles.lockedPackageText}>
+                  {formattedNetWeight} per {form.unit}
+                </Text>
+              </View>
+            ) : (
+              <>
+                <TextInput
+                  style={styles.input}
+                  placeholder="e.g. 35, 500"
+                  placeholderTextColor={colors.muted}
+                  value={form.netWeight}
+                  onChangeText={(value) => updateField("netWeight", value)}
+                  keyboardType="decimal-pad"
+                  returnKeyType="done"
+                />
+
+                <View style={styles.unitContainer}>
+                  {netWeightUnits.map((weightUnit) => {
+                    const selected = form.netWeightUnit === weightUnit;
+
+                    return (
+                      <Pressable
+                        key={weightUnit}
+                        onPress={() => updateField("netWeightUnit", weightUnit)}
+                        style={[
+                          styles.chip,
+                          selected && styles.selectedChip,
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            selected && styles.selectedChipText,
+                          ]}
+                        >
+                          {weightUnit}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            )}
+
+            <Text style={styles.lockedFieldHint}>
+              Describes the weight inside one package. Changing the number of{" "}
+              {form.unit === "pcs" ? "units" : `${form.unit}s`} does not alter
+              this value.
+            </Text>
+
+            {renderError(errors.netWeight)}
           </View>
 
           <View style={styles.field}>
@@ -708,6 +942,54 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
 
             {renderError(errors.category)}
           </View>
+
+          <View style={styles.field}>
+            <Text style={styles.label}>Batch / lot code (optional)</Text>
+
+            <TextInput
+              style={styles.input}
+              placeholder="e.g. LOT-204 (keeps separate batches distinct)"
+              placeholderTextColor={colors.muted}
+              value={form.batchCode}
+              onChangeText={(value) => updateField("batchCode", value)}
+              autoCapitalize="characters"
+              returnKeyType="done"
+              maxLength={40}
+            />
+          </View>
+
+          {!isEditing && matchingBatch && parsedPackCount !== null && (
+            <View style={styles.mergeNotice}>
+              <Text style={styles.mergeNoticeTitle}>
+                Will merge with existing pantry batch
+              </Text>
+              <Text style={styles.mergeNoticeText}>
+                Existing:{" "}
+                {formatPackCount(matchingBatch.quantity, matchingBatch.unit)}
+                {formatNetWeight(
+                  matchingBatch.net_weight,
+                  matchingBatch.net_weight_unit,
+                )
+                  ? ` (${formatNetWeight(
+                      matchingBatch.net_weight,
+                      matchingBatch.net_weight_unit,
+                    )} per ${matchingBatch.unit})`
+                  : ""}{" "}
+                · expires{" "}
+                {formatDateForDisplay(
+                  parseDatabaseDate(matchingBatch.expiry_date),
+                )}
+                {matchingBatch.batch_code
+                  ? ` · Batch ${matchingBatch.batch_code}`
+                  : ""}
+                {" → "}New total:{" "}
+                {formatPackCount(
+                  Math.round(matchingBatch.quantity) + parsedPackCount,
+                  matchingBatch.unit,
+                )}
+              </Text>
+            </View>
+          )}
 
           <View style={styles.field}>
             <Text style={styles.label}>Purchase date *</Text>
@@ -924,12 +1206,36 @@ function createStyles(colors: {
       opacity: 0.8,
     },
 
-    quantityRow: {
-      gap: 12,
+    quantityControl: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+    },
+
+    quantityStepButton: {
+      width: 44,
+      height: 48,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 1,
+      borderColor: colors.border,
+      borderRadius: 10,
+      backgroundColor: colors.surface,
+    },
+
+    quantityStepDisabled: {
+      opacity: 0.45,
+    },
+
+    quantityStepText: {
+      fontSize: 24,
+      fontWeight: "600",
+      color: colors.text,
+      lineHeight: 28,
     },
 
     quantityInput: {
-      width: "100%",
+      flex: 1,
     },
 
     unitContainer: {
@@ -966,6 +1272,46 @@ function createStyles(colors: {
       color: colors.muted,
       fontSize: 12,
       lineHeight: 17,
+    },
+
+    labelRow: {
+      flexDirection: "row",
+      justifyContent: "space-between",
+      alignItems: "center",
+      gap: 10,
+    },
+
+    clearLockText: {
+      fontSize: 12,
+      fontWeight: "600",
+      color: colors.primary,
+    },
+
+    lockedPackageText: {
+      fontSize: 15,
+      fontWeight: "600",
+      color: colors.muted,
+    },
+
+    mergeNotice: {
+      padding: 12,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: colors.primary,
+      backgroundColor: colors.surface,
+      gap: 4,
+    },
+
+    mergeNoticeTitle: {
+      fontSize: 13,
+      fontWeight: "700",
+      color: colors.primary,
+    },
+
+    mergeNoticeText: {
+      fontSize: 12,
+      lineHeight: 18,
+      color: colors.text,
     },
 
     chipText: {

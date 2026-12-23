@@ -12,15 +12,25 @@ import { useNavigation } from "@react-navigation/native";
 import { useFocusEffect } from "@react-navigation/native";
 import { useSQLiteContext } from "expo-sqlite";
 
-import type { PantryItem } from "../../models/pantryItem";
+import type {
+  AggregatedPantryGroup,
+  PantryInventoryStatistics,
+} from "../../models/pantryItem";
 
-import { getPantryItems } from "../../repositories/pantryRepository";
+import {
+  getAggregatedPantryInventory,
+  getPantryInventoryStatistics,
+} from "../../repositories/pantryRepository";
 
 import {
   formatDateForDatabase,
   formatDateForDisplay,
   parseDatabaseDate,
 } from "../../utils/dateUtils";
+import {
+  formatNetWeight,
+  formatPackCount,
+} from "../../utils/inventoryUtils";
 import { subscribeToPantryChanges } from "../../utils/pantryEvents";
 
 import ScreenContainer from "../../components/common/ScreenContainer";
@@ -42,7 +52,26 @@ export default function DashboardScreen() {
   const { colors } = useTheme();
   const db = useSQLiteContext();
 
-  const [items, setItems] = useState<PantryItem[]>([]);
+  const [groups, setGroups] = useState<AggregatedPantryGroup[]>([]);
+  const [statistics, setStatistics] = useState<PantryInventoryStatistics>({
+    activeBatches: 0,
+    availableProducts: 0,
+    packsAdded: 0,
+    packsConsumed: 0,
+    packsWasted: 0,
+    packsRemaining: 0,
+    packsRemoved: 0,
+    packsExpiringSoon: 0,
+    packsExpired: 0,
+    available: [],
+    consumed: [],
+    wasted: [],
+    removed: [],
+    byCategory: [],
+    categorySummaries: [],
+    expiringSoon: [],
+    expired: [],
+  });
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -62,10 +91,22 @@ export default function DashboardScreen() {
         setIsLoading(true);
         setError("");
 
-        const data = await getPantryItems(db);
+        const todayDate = new Date();
+        const expiringThroughDate = new Date(todayDate);
+        expiringThroughDate.setDate(expiringThroughDate.getDate() + 3);
+
+        const [groupData, statsData] = await Promise.all([
+          getAggregatedPantryInventory(db),
+          getPantryInventoryStatistics(
+            db,
+            formatDateForDatabase(todayDate),
+            formatDateForDatabase(expiringThroughDate),
+          ),
+        ]);
 
         if (isActive()) {
-          setItems(data);
+          setGroups(groupData);
+          setStatistics(statsData);
         }
       } catch (err) {
         if (isActive()) {
@@ -115,17 +156,24 @@ export default function DashboardScreen() {
 
   const threeDaysLaterString = formatDateForDatabase(threeDaysLater);
 
-  const totalItems = items.length;
+  const items = groups.flatMap((group) => group.batches);
 
-  const expiredCount = items.filter((item) => item.expiry_date < today).length;
+  const totalProducts = statistics.availableProducts;
 
-  const expiringSoonCount = items.filter(
-    (item) =>
-      item.expiry_date >= today && item.expiry_date <= threeDaysLaterString,
+  const expiredCount = groups.filter((group) =>
+    group.batches.some((batch) => batch.expiry_date < today),
   ).length;
 
-  const safeCount = items.filter(
-    (item) => item.expiry_date > threeDaysLaterString,
+  const expiringSoonCount = groups.filter((group) =>
+    group.batches.some(
+      (batch) =>
+        batch.expiry_date >= today &&
+        batch.expiry_date <= threeDaysLaterString,
+    ),
+  ).length;
+
+  const safeCount = groups.filter((group) =>
+    group.batches.every((batch) => batch.expiry_date > threeDaysLaterString),
   ).length;
 
   const expiredItems = items.filter((item) => item.expiry_date < today);
@@ -192,10 +240,14 @@ export default function DashboardScreen() {
           <Text style={styles.cardIcon}>📦</Text>
 
           <Text style={[styles.number, { color: colors.primary }]}>
-            {totalItems}
+            {totalProducts}
           </Text>
 
-          <Text style={{ color: colors.muted }}>Total Items</Text>
+          <Text style={{ color: colors.muted }}>Available Products</Text>
+          <Text style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+            {statistics.packsRemaining}{" "}
+            {statistics.packsRemaining === 1 ? "pack" : "packs"} total
+          </Text>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
@@ -205,7 +257,11 @@ export default function DashboardScreen() {
             {expiredCount}
           </Text>
 
-          <Text style={{ color: colors.muted }}>Expired Items</Text>
+          <Text style={{ color: colors.muted }}>Expired Products</Text>
+          <Text style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+            {statistics.packsExpired}{" "}
+            {statistics.packsExpired === 1 ? "pack" : "packs"}
+          </Text>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
@@ -216,6 +272,10 @@ export default function DashboardScreen() {
           </Text>
 
           <Text style={{ color: colors.muted }}>Expiring Soon</Text>
+          <Text style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+            {statistics.packsExpiringSoon}{" "}
+            {statistics.packsExpiringSoon === 1 ? "pack" : "packs"}
+          </Text>
         </View>
 
         <View style={[styles.card, { backgroundColor: colors.surface }]}>
@@ -223,7 +283,11 @@ export default function DashboardScreen() {
 
           <Text style={[styles.number, { color: "#16A34A" }]}>{safeCount}</Text>
 
-          <Text style={{ color: colors.muted }}>Safe Items</Text>
+          <Text style={{ color: colors.muted }}>Safe Products</Text>
+          <Text style={{ color: colors.muted, fontSize: 11, marginTop: 2 }}>
+            {statistics.activeBatches} active{" "}
+            {statistics.activeBatches === 1 ? "batch" : "batches"}
+          </Text>
         </View>
       </View>
       <View style={styles.expiredSection}>
@@ -277,7 +341,10 @@ export default function DashboardScreen() {
                 </Text>
 
                 <Text style={{ color: colors.muted, fontSize: 12 }}>
-                  Quantity: {item.quantity} {item.unit}
+                  Quantity: {formatPackCount(item.quantity, item.unit)}
+                  {formatNetWeight(item.net_weight, item.net_weight_unit)
+                    ? ` · ${formatNetWeight(item.net_weight, item.net_weight_unit)} per ${item.unit}`
+                    : ""}
                 </Text>
 
                 <Text style={styles.expiredDate}>
@@ -348,7 +415,10 @@ export default function DashboardScreen() {
                   </Text>
 
                   <Text style={{ color: colors.muted, fontSize: 12 }}>
-                    Quantity: {item.quantity} {item.unit}
+                    Quantity: {formatPackCount(item.quantity, item.unit)}
+                    {formatNetWeight(item.net_weight, item.net_weight_unit)
+                      ? ` · ${formatNetWeight(item.net_weight, item.net_weight_unit)} per ${item.unit}`
+                      : ""}
                   </Text>
 
                   <Text style={styles.upcomingDate}>

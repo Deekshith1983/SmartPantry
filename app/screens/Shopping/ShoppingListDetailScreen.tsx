@@ -17,11 +17,17 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 
 import ScreenContainer from "../../components/common/ScreenContainer";
 import SectionHeading from "../../components/common/SectionHeading";
+import QuantityStepper from "../../components/common/QuantityStepper";
 import { useTheme } from "../../context/ThemeContext";
 import type { RootStackParamList } from "../../navigation/types";
 import type { ShoppingListItem } from "../../models/shoppingList";
 
 import { formatDateForDatabase } from "../../utils/dateUtils";
+import {
+  PACKAGE_UNITS,
+  formatPackCount,
+  parsePackageQuantity,
+} from "../../utils/inventoryUtils";
 
 import {
   getShoppingListItems,
@@ -34,7 +40,7 @@ import {
 
 type Props = NativeStackScreenProps<RootStackParamList, "ShoppingListDetail">;
 
-const unitOptions = ["pcs", "kg", "g", "L", "ml", "pack", "bottle"];
+const unitOptions: string[] = [...PACKAGE_UNITS];
 
 const categoryOptions = [
   "Fruits",
@@ -62,7 +68,7 @@ export default function ShoppingListDetailScreen({ route }: Props) {
 
   const [name, setName] = useState("");
   const [quantity, setQuantity] = useState("1");
-  const [unit, setUnit] = useState("pcs");
+  const [unit, setUnit] = useState("pack");
   const [category, setCategory] = useState("Other");
 
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
@@ -102,22 +108,32 @@ export default function ShoppingListDetailScreen({ route }: Props) {
   const resetForm = () => {
     setName("");
     setQuantity("1");
-    setUnit("pcs");
+    setUnit("pack");
     setCategory("Other");
     setEditingItemId(null);
   };
 
+  const adjustQuantity = (delta: number) => {
+    const current = Number(quantity);
+    const base =
+      Number.isFinite(current) && current >= 1 ? Math.floor(current) : 1;
+    setQuantity(String(Math.max(1, base + delta)));
+  };
+
   const handleAddOrUpdateItem = async () => {
     const trimmedName = name.trim();
-    const parsedQuantity = Number(quantity);
+    const parsedQuantity = parsePackageQuantity(quantity);
 
     if (!trimmedName) {
       Alert.alert("Validation", "Please enter a grocery name.");
       return;
     }
 
-    if (!Number.isFinite(parsedQuantity) || parsedQuantity <= 0) {
-      Alert.alert("Validation", "Please enter a valid quantity.");
+    if (parsedQuantity === null) {
+      Alert.alert(
+        "Validation",
+        "Please enter a whole number of packages (minimum 1).",
+      );
       return;
     }
 
@@ -301,7 +317,7 @@ export default function ShoppingListDetailScreen({ route }: Props) {
           </Text>
 
           <Text style={[styles.itemDetails, { color: colors.muted }]}>
-            {item.quantity} {item.unit} · {item.category}
+            {formatPackCount(item.quantity, item.unit)} · {item.category}
           </Text>
 
           <Text
@@ -424,47 +440,40 @@ export default function ShoppingListDetailScreen({ route }: Props) {
             onChangeText={setName}
           />
 
-          <View style={styles.row}>
-            <View style={styles.quantityContainer}>
-              <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                Quantity
-              </Text>
+          <View style={styles.quantityContainer}>
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>
+              Quantity
+            </Text>
 
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    color: colors.text,
-                    borderColor: colors.border,
-                  },
-                ]}
-                placeholder="Quantity"
-                placeholderTextColor={colors.muted}
-                value={quantity}
-                onChangeText={setQuantity}
-                keyboardType="decimal-pad"
-              />
-            </View>
+            <QuantityStepper
+              value={quantity}
+              onChangeValue={setQuantity}
+              onDecrement={() => adjustQuantity(-1)}
+              onIncrement={() => adjustQuantity(1)}
+              min={1}
+              editable
+              placeholder="Quantity"
+            />
+          </View>
 
-            <View style={styles.unitContainer}>
-              <Text style={[styles.fieldLabel, { color: colors.text }]}>
-                Unit
-              </Text>
+          <View style={styles.unitContainer}>
+            <Text style={[styles.fieldLabel, { color: colors.text }]}>
+              Unit
+            </Text>
 
-              <View
-                style={[styles.pickerContainer, { borderColor: colors.border }]}
+            <View
+              style={[styles.pickerContainer, { borderColor: colors.border }]}
+            >
+              <Picker
+                selectedValue={unit}
+                onValueChange={(value) => setUnit(value)}
+                style={{ color: colors.text }}
+                dropdownIconColor={colors.text}
               >
-                <Picker
-                  selectedValue={unit}
-                  onValueChange={(value) => setUnit(value)}
-                  style={{ color: colors.text }}
-                  dropdownIconColor={colors.text}
-                >
-                  {unitOptions.map((option) => (
-                    <Picker.Item key={option} label={option} value={option} />
-                  ))}
-                </Picker>
-              </View>
+                {unitOptions.map((option) => (
+                  <Picker.Item key={option} label={option} value={option} />
+                ))}
+              </Picker>
             </View>
           </View>
 

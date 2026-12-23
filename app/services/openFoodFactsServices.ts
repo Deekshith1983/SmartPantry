@@ -1,10 +1,14 @@
 export type GroceryProduct = {
   code: string;
   name: string;
-  quantity: string;
-  quantityProvided: boolean;
-  unit: string;
-  unitProvided: boolean;
+  /** Net weight or volume of ONE package/unit (e.g. "35" for "35 g"). Never the pack count. */
+  netWeight: string;
+  netWeightProvided: boolean;
+  /** Measurement unit of netWeight (e.g. "g", "kg", "ml", "L"). */
+  netWeightUnit: string;
+  netWeightUnitProvided: boolean;
+  /** Package type used for inventory counting (e.g. "pack", "bottle", "pcs"). */
+  packageUnit: string;
   servingDescription: string;
   servingWeightGrams: number | null;
   category: string;
@@ -400,19 +404,40 @@ function mapProduct(data: ApiRecord): GroceryProduct | null {
 
   const serving = getServing(data);
   const servingDescription = getServingDescription(serving);
-  const servingQuantityAndUnit =
-    extractQuantityAndUnit(servingDescription);
+  const servingMeasurement = extractQuantityAndUnit(servingDescription);
+  const servingWeightGrams = getServingWeight(serving);
   const explicitQuantity = getProductQuantity(data.quantity);
-  const explicitQuantityAndUnit = extractQuantityAndUnit(
-    getString(data.quantity),
-  );
-  const productQuantity =
-    explicitQuantity || servingQuantityAndUnit.quantity;
+  const explicitMeasurement = extractQuantityAndUnit(getString(data.quantity));
   const explicitUnit = normalizeUnit(data.unit);
-  const productUnit =
-    explicitUnit ||
-    explicitQuantityAndUnit.unit ||
-    servingQuantityAndUnit.unit;
+
+  const rawMeasurementUnit =
+    explicitUnit || explicitMeasurement.unit || servingMeasurement.unit;
+  const rawMeasurementValue =
+    explicitQuantity ||
+    explicitMeasurement.quantity ||
+    servingMeasurement.quantity;
+
+  const isWeightOrVolumeUnit = ["g", "kg", "ml", "L"].includes(
+    rawMeasurementUnit,
+  );
+  const isPackageTypeUnit = ["pcs", "pack", "bottle"].includes(
+    rawMeasurementUnit,
+  );
+
+  // Treat weight/volume values from the API (e.g. "35 g", "500 ml") as the
+  // net weight per pack, NOT the inventory quantity to consume by gram.
+  let netWeight = "";
+  let netWeightUnit = "";
+  if (isWeightOrVolumeUnit && rawMeasurementValue) {
+    netWeight = rawMeasurementValue;
+    netWeightUnit = rawMeasurementUnit;
+  } else if (servingWeightGrams !== null && servingWeightGrams > 0) {
+    netWeight = String(servingWeightGrams);
+    netWeightUnit = "g";
+  }
+
+  const packageUnit = isPackageTypeUnit ? rawMeasurementUnit : "pack";
+
   const apiCategory = getApiProductCategory(data);
   const inferredCategory = getProductCategory(name);
   const productCategory = apiCategory || inferredCategory;
@@ -420,12 +445,13 @@ function mapProduct(data: ApiRecord): GroceryProduct | null {
   return {
     code,
     name,
-    quantity: productQuantity,
-    quantityProvided: Boolean(productQuantity),
-    unit: productUnit,
-    unitProvided: Boolean(productUnit),
+    netWeight,
+    netWeightProvided: Boolean(netWeight),
+    netWeightUnit,
+    netWeightUnitProvided: Boolean(netWeightUnit),
+    packageUnit,
     servingDescription,
-    servingWeightGrams: getServingWeight(serving),
+    servingWeightGrams,
     category: productCategory || "Other",
     categoryLocked: Boolean(productCategory),
   };

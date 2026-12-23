@@ -6,6 +6,7 @@ import type {
   CreateShoppingList,
   CreateShoppingListItem,
 } from "../models/shoppingList";
+import { addPantryItemWithinTransaction } from "./pantryRepository";
 import { notifyPantryChanged } from "../utils/pantryEvents";
 
 // Get all shopping lists
@@ -160,7 +161,6 @@ export async function movePurchasedShoppingItemToPantry(
       throw new Error("This item has already been moved to the pantry.");
     }
 
-    const now = new Date().toISOString();
     const today = new Date();
     const purchaseDate = [
       today.getFullYear(),
@@ -168,26 +168,18 @@ export async function movePurchasedShoppingItemToPantry(
       String(today.getDate()).padStart(2, "0"),
     ].join("-");
 
-    const result = await db.runAsync(
-      `INSERT INTO pantry_items (
-        name, quantity, unit, category, purchase_date,
-        expiry_date, photo_uri, status, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        shoppingItem.name,
-        shoppingItem.quantity,
-        shoppingItem.unit,
-        shoppingItem.category,
-        purchaseDate,
-        expiryDate,
-        null,
-        "active",
-        now,
-        now,
-      ],
-    );
+    const addResult = await addPantryItemWithinTransaction(db, {
+      name: shoppingItem.name,
+      quantity: shoppingItem.quantity,
+      unit: shoppingItem.unit,
+      category: shoppingItem.category,
+      purchase_date: purchaseDate,
+      expiry_date: expiryDate,
+      photo_uri: null,
+      note: "Moved from shopping list",
+    });
 
-    pantryItemId = result.lastInsertRowId;
+    pantryItemId = addResult.id;
 
     const updateResult = await db.runAsync(
       `UPDATE shopping_list_items
