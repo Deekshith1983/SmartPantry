@@ -356,12 +356,9 @@ function getApiProductCategory(data: ApiRecord): string {
       return [];
     }
 
-    return [
-      value.name,
-      value.label,
-      value.description,
-      value.category,
-    ].flatMap(collectCategoryNames);
+    return [value.name, value.label, value.description, value.category].flatMap(
+      collectCategoryNames,
+    );
   }
 
   const values = rawValues.flatMap(collectCategoryNames);
@@ -485,7 +482,7 @@ async function requestMyFoodData(path: string): Promise<unknown> {
 
 /**
  * Searches MyFoodData and returns only the fields required
- * by the Add Grocery form.
+ * by the Grocery form.
  *
  * This is the only API function needed by ProductSearch.
  */

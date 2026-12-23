@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 
 import {
-  ActivityIndicator,
   Pressable,
   StyleSheet,
   Text,
@@ -18,9 +17,10 @@ import {
 
 type Props = {
   onSelect: (product: GroceryProduct) => void;
+  onLoadingChange?: (isLoading: boolean) => void;
 };
 
-export default function ProductSearch({ onSelect }: Props) {
+export default function ProductSearch({ onSelect, onLoadingChange }: Props) {
   const { colors } = useTheme();
 
   const [searchTerm, setSearchTerm] = useState("");
@@ -39,9 +39,9 @@ export default function ProductSearch({ onSelect }: Props) {
 
     try {
       setIsLoading(true);
+      onLoadingChange?.(true);
       setError("");
       setHasSearched(true);
-      setProducts([]);
 
       const results = await searchFoodProducts(query);
 
@@ -60,6 +60,7 @@ export default function ProductSearch({ onSelect }: Props) {
       );
     } finally {
       setIsLoading(false);
+      onLoadingChange?.(false);
     }
   }
 
@@ -114,13 +115,6 @@ export default function ProductSearch({ onSelect }: Props) {
           <Text style={styles.searchButtonText}>Search</Text>
         </Pressable>
       </View>
-
-      {isLoading && (
-        <View style={styles.loading}>
-          <ActivityIndicator size="small" color={colors.primary} />
-          <Text style={{ color: colors.muted }}>Searching products...</Text>
-        </View>
-      )}
 
       {!!error && !isLoading && <Text style={styles.error}>{error}</Text>}
 
@@ -215,13 +209,6 @@ const styles = StyleSheet.create({
 
   disabledButton: {
     opacity: 0.6,
-  },
-
-  loading: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 8,
   },
 
   error: {

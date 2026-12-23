@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useReducer, useState } from "react";
 
 import {
+  ActivityIndicator,
   Alert,
   Image,
   KeyboardAvoidingView,
@@ -183,6 +184,8 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
     useState<DatePickerType>(null);
 
   const [isSaving, setIsSaving] = useState(false);
+
+  const [isSearchingProduct, setIsSearchingProduct] = useState(false);
 
   const [isLoadingExisting, setIsLoadingExisting] = useState(false);
 
@@ -745,7 +748,12 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           </Text>
 
           <View style={styles.productSearchSection}>
-            {!isEditing && <ProductSearch onSelect={handleProductSelect} />}
+            {!isEditing && (
+              <ProductSearch
+                onSelect={handleProductSelect}
+                onLoadingChange={setIsSearchingProduct}
+              />
+            )}
           </View>
 
           <View style={styles.field}>
@@ -1138,6 +1146,20 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {isSearchingProduct && (
+        <View
+          style={styles.searchLoadingOverlay}
+          pointerEvents="auto"
+          accessibilityViewIsModal
+          accessibilityLabel="Searching products"
+        >
+          <View style={styles.searchLoadingCard}>
+            <ActivityIndicator size="large" color={colors.primary} />
+            <Text style={styles.searchLoadingText}>Searching products...</Text>
+          </View>
+        </View>
+      )}
     </SafeAreaView>
   );
 }
@@ -1461,6 +1483,43 @@ function createStyles(colors: {
       borderBottomWidth: 1,
       borderBottomColor: colors.border,
       gap: 12,
+    },
+
+    searchLoadingOverlay: {
+      position: "absolute",
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      zIndex: 999,
+      elevation: 999,
+      backgroundColor: "rgba(0, 0, 0, 0.35)",
+      alignItems: "center",
+      justifyContent: "center",
+      padding: 24,
+    },
+
+    searchLoadingCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingHorizontal: 20,
+      paddingVertical: 16,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: colors.border,
+      backgroundColor: colors.surface,
+      elevation: 1000,
+      shadowColor: "#000000",
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.2,
+      shadowRadius: 8,
+    },
+
+    searchLoadingText: {
+      fontSize: 15,
+      fontWeight: "600",
+      color: colors.text,
     },
   });
 }
