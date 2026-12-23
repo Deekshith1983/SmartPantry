@@ -21,6 +21,8 @@ import { useSQLiteContext } from "expo-sqlite";
 
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 
+import * as ImagePicker from "expo-image-picker";
+
 import { useTheme } from "../../context/ThemeContext";
 
 import type { RootStackParamList } from "../../navigation/types";
@@ -37,12 +39,14 @@ import {
   parseDatabaseDate,
 } from "../../utils/dateUtils";
 
-import * as ImagePicker from "expo-image-picker";
-
 import { saveGroceryPhoto, deleteGroceryPhoto } from "../../utils/imageStorage";
+
 import ProductSearch from "../../components/common/grocery/ProductSearch";
+
 import type { GroceryProduct } from "../../services/openFoodFactsServices";
+
 import { getAppPreferences } from "../../services/preferenceService";
+
 import { scheduleExpiryNotifications } from "../../services/notificationService";
 
 type Props = NativeStackScreenProps<RootStackParamList, "AddGrocery">;
@@ -72,6 +76,13 @@ type FormAction =
 type FormErrors = Partial<Record<keyof FormValues, string>>;
 
 type DatePickerType = "purchase" | "expiry" | null;
+
+type ProductFieldLocks = {
+  name: boolean;
+  quantity: boolean;
+  unit: boolean;
+  category: boolean;
+};
 
 const categories = [
   "Fruits",
@@ -103,7 +114,6 @@ function createInitialForm(): FormValues {
   };
 }
 
-// Reducer handles all form field updates.
 function formReducer(state: FormValues, action: FormAction): FormValues {
   if (action.type === "LOAD") {
     return action.payload;
@@ -129,6 +139,15 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
   );
 
   const [errors, setErrors] = useState<FormErrors>({});
+
+  const [productFieldLocks, setProductFieldLocks] = useState<ProductFieldLocks>(
+    {
+      name: false,
+      quantity: false,
+      unit: false,
+      category: false,
+    },
+  );
 
   const [activeDatePicker, setActiveDatePicker] =
     useState<DatePickerType>(null);
@@ -198,6 +217,7 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
             expiryDate: parseDatabaseDate(item.expiry_date),
           },
         });
+
         setSelectedPhotoUri(item.photo_uri);
         setOriginalPhotoUri(item.photo_uri);
       } catch (error) {
@@ -236,35 +256,37 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
     }));
   }
 
+  /**
+   * Fills the grocery form using the selected MyFoodData result.
+   *
+   * Quantity and unit are separate form fields.
+   * Dates and photo selection are deliberately untouched.
+   */
   function handleProductSelect(product: GroceryProduct) {
-    const quantityMatch = product.quantity.match(
-      /(\d+(?:\.\d+)?)\s*(kg|g|ml|l|pcs|pack|bottle)?/i,
-    );
-
-    const quantity = quantityMatch ? quantityMatch[1] : "1";
-
-    const rawUnit = quantityMatch?.[2]?.toLowerCase();
-
-    const unitMap: Record<string, string> = {
-      kg: "kg",
-      g: "g",
-      ml: "ml",
-      l: "L",
-      pcs: "pcs",
-      pack: "pack",
-      bottle: "bottle",
-    };
-
-    const unit = rawUnit ? (unitMap[rawUnit] ?? "pcs") : "pcs";
-
     updateField("name", product.name);
-    updateField("quantity", quantity);
-    updateField("unit", unit);
-    updateField("category", product.category);
+
+    if (product.quantityProvided && product.quantity) {
+      updateField("quantity", product.quantity);
+    }
+
+    if (product.unitProvided && units.includes(product.unit)) {
+      updateField("unit", product.unit);
+    }
+
+    if (categories.includes(product.category)) {
+      updateField("category", product.category);
+    }
+
+    setProductFieldLocks({
+      name: true,
+      quantity: product.quantityProvided && Boolean(product.quantity),
+      unit: product.unitProvided && units.includes(product.unit),
+      category: product.categoryLocked,
+    });
 
     Alert.alert(
       "Product Selected",
-      `${product.name} details have been added to the form. Please review them before saving.`,
+      `${product.name} has been selected. Matched product details are locked; fields without a match can be entered manually.`,
     );
   }
 
@@ -353,7 +375,6 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
         await addPantryItem(db, groceryData);
       }
 
-      // Refresh expiry notifications.
       try {
         const preferences = await getAppPreferences();
 
@@ -367,13 +388,13 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           "Grocery saved, but expiry reminders could not refresh:",
           error,
         );
+
         notificationWarning =
           error instanceof Error
             ? error.message
             : "Expiry reminders could not be refreshed.";
       }
 
-      // Delete the previous image after successful database update.
       if (originalPhotoUri && originalPhotoUri !== finalPhotoUri) {
         deleteGroceryPhoto(originalPhotoUri);
       }
@@ -487,7 +508,7 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
         setSelectedPhotoName(asset.fileName ?? null);
         setSelectedPhotoMimeType(asset.mimeType ?? null);
       }
-    } catch (error) {
+    } catch {
       Alert.alert("Camera error", "Unable to capture the grocery photo.");
     }
   }
@@ -508,7 +529,7 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
         setSelectedPhotoName(asset.fileName ?? null);
         setSelectedPhotoMimeType(asset.mimeType ?? null);
       }
-    } catch (error) {
+    } catch {
       Alert.alert("Gallery error", "Unable to select the grocery photo.");
     }
   }
@@ -562,20 +583,25 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
           <Text style={styles.description}>
             Keep track of what you buy and when it expires.
           </Text>
+
           <View style={styles.productSearchSection}>
             {!isEditing && <ProductSearch onSelect={handleProductSelect} />}
           </View>
 
-          {/* Grocery name */}
           <View style={styles.field}>
             <Text style={styles.label}>Grocery name *</Text>
 
             <TextInput
-              style={styles.input}
+              style={[
+                styles.input,
+                productFieldLocks.name && styles.disabledInput,
+              ]}
               placeholder="e.g. Milk, Apples, Rice"
               placeholderTextColor={colors.muted}
               value={form.name}
               onChangeText={(value) => updateField("name", value)}
+              editable={!productFieldLocks.name}
+              accessibilityState={{ disabled: productFieldLocks.name }}
               autoCapitalize="words"
               returnKeyType="next"
               maxLength={80}
@@ -584,17 +610,24 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
             {renderError(errors.name)}
           </View>
 
-          {/* Quantity and unit */}
           <View style={styles.field}>
             <Text style={styles.label}>Quantity *</Text>
 
             <View style={styles.quantityRow}>
               <TextInput
-                style={[styles.input, styles.quantityInput]}
+                style={[
+                  styles.input,
+                  styles.quantityInput,
+                  productFieldLocks.quantity && styles.disabledInput,
+                ]}
                 placeholder="e.g. 2"
                 placeholderTextColor={colors.muted}
                 value={form.quantity}
                 onChangeText={(value) => updateField("quantity", value)}
+                editable={!productFieldLocks.quantity}
+                accessibilityState={{
+                  disabled: productFieldLocks.quantity,
+                }}
                 keyboardType="decimal-pad"
                 returnKeyType="done"
               />
@@ -607,9 +640,17 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
                     <Pressable
                       key={unit}
                       onPress={() => updateField("unit", unit)}
-                      style={[styles.chip, selected && styles.selectedChip]}
+                      style={[
+                        styles.chip,
+                        selected && styles.selectedChip,
+                        productFieldLocks.unit && styles.disabledChip,
+                      ]}
+                      disabled={productFieldLocks.unit}
                       accessibilityRole="button"
-                      accessibilityState={{ selected }}
+                      accessibilityState={{
+                        selected,
+                        disabled: productFieldLocks.unit,
+                      }}
                     >
                       <Text
                         style={[
@@ -629,7 +670,6 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
             {renderError(errors.unit)}
           </View>
 
-          {/* Category */}
           <View style={styles.field}>
             <Text style={styles.label}>Category *</Text>
 
@@ -641,9 +681,17 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
                   <Pressable
                     key={category}
                     onPress={() => updateField("category", category)}
-                    style={[styles.chip, selected && styles.selectedChip]}
+                    style={[
+                      styles.chip,
+                      selected && styles.selectedChip,
+                      productFieldLocks.category && styles.disabledChip,
+                    ]}
+                    disabled={productFieldLocks.category}
                     accessibilityRole="button"
-                    accessibilityState={{ selected }}
+                    accessibilityState={{
+                      selected,
+                      disabled: productFieldLocks.category,
+                    }}
                   >
                     <Text
                       style={[
@@ -661,7 +709,6 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
             {renderError(errors.category)}
           </View>
 
-          {/* Purchase date */}
           <View style={styles.field}>
             <Text style={styles.label}>Purchase date *</Text>
 
@@ -683,7 +730,6 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
             {renderError(errors.purchaseDate)}
           </View>
 
-          {/* Expiry date */}
           <View style={styles.field}>
             <Text style={styles.label}>Expiry date *</Text>
 
@@ -705,7 +751,6 @@ export default function AddGroceryScreen({ navigation, route }: Props) {
             {renderError(errors.expiryDate)}
           </View>
 
-          {/* Native date picker */}
           {activeDatePicker && (
             <View style={styles.datePickerContainer}>
               <Text style={styles.label}>
@@ -829,32 +874,39 @@ function createStyles(colors: {
       flex: 1,
       backgroundColor: colors.background,
     },
+
     keyboardContainer: {
       flex: 1,
     },
+
     content: {
       padding: 20,
       paddingBottom: 40,
       gap: 20,
     },
+
     heading: {
       fontSize: 23,
       fontWeight: "700",
       color: colors.text,
     },
+
     description: {
       fontSize: 14,
       color: colors.muted,
       marginTop: -14,
     },
+
     field: {
       gap: 9,
     },
+
     label: {
       fontSize: 15,
       fontWeight: "600",
       color: colors.text,
     },
+
     input: {
       borderWidth: 1,
       borderColor: colors.border,
@@ -865,22 +917,33 @@ function createStyles(colors: {
       color: colors.text,
       backgroundColor: colors.surface,
     },
+
+    disabledInput: {
+      backgroundColor: colors.background,
+      color: colors.muted,
+      opacity: 0.8,
+    },
+
     quantityRow: {
       gap: 12,
     },
+
     quantityInput: {
       width: "100%",
     },
+
     unitContainer: {
       flexDirection: "row",
       flexWrap: "wrap",
       gap: 8,
     },
+
     chipContainer: {
       flexDirection: "row",
       flexWrap: "wrap",
       gap: 9,
     },
+
     chip: {
       borderWidth: 1,
       borderColor: colors.border,
@@ -889,18 +952,32 @@ function createStyles(colors: {
       paddingVertical: 9,
       backgroundColor: colors.surface,
     },
+
     selectedChip: {
       backgroundColor: colors.primary,
       borderColor: colors.primary,
     },
+
+    disabledChip: {
+      opacity: 0.6,
+    },
+
+    lockedFieldHint: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 17,
+    },
+
     chipText: {
       fontSize: 13,
       color: colors.text,
     },
+
     selectedChipText: {
       color: "#FFFFFF",
       fontWeight: "600",
     },
+
     dateButton: {
       flexDirection: "row",
       justifyContent: "space-between",
@@ -911,13 +988,16 @@ function createStyles(colors: {
       padding: 14,
       backgroundColor: colors.surface,
     },
+
     dateText: {
       fontSize: 15,
       color: colors.text,
     },
+
     dateIcon: {
       fontSize: 18,
     },
+
     datePickerContainer: {
       borderWidth: 1,
       borderColor: colors.border,
@@ -926,32 +1006,23 @@ function createStyles(colors: {
       backgroundColor: colors.surface,
       gap: 8,
     },
+
     doneButton: {
       alignSelf: "flex-end",
       padding: 10,
     },
+
     doneButtonText: {
       color: colors.primary,
       fontWeight: "700",
       fontSize: 15,
     },
-    photoPlaceholder: {
-      padding: 16,
-      borderWidth: 1,
-      borderColor: colors.border,
-      borderStyle: "dashed",
-      borderRadius: 12,
-      gap: 5,
-    },
-    photoTitle: {
-      fontSize: 15,
-      fontWeight: "600",
-      color: colors.text,
-    },
+
     photoDescription: {
       fontSize: 13,
       color: colors.muted,
     },
+
     button: {
       backgroundColor: colors.primary,
       borderRadius: 12,
@@ -959,18 +1030,22 @@ function createStyles(colors: {
       alignItems: "center",
       marginTop: 5,
     },
+
     buttonText: {
       color: "#FFFFFF",
       fontSize: 16,
       fontWeight: "700",
     },
+
     disabledButton: {
       opacity: 0.6,
     },
+
     errorText: {
       color: "#DC2626",
       fontSize: 13,
     },
+
     photoPreviewContainer: {
       gap: 10,
     },
@@ -1021,17 +1096,20 @@ function createStyles(colors: {
       color: "#DC2626",
       fontWeight: "600",
     },
+
     loadingText: {
       textAlign: "center",
       color: colors.text,
       fontSize: 16,
     },
+
     errorContainer: {
       flex: 1,
       justifyContent: "center",
       padding: 20,
       gap: 20,
     },
+
     productSearchSection: {
       paddingBottom: 8,
       borderBottomWidth: 1,

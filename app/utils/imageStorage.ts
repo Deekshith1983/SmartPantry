@@ -15,7 +15,7 @@ function getImageExtension(
   switch (mimeType) {
     case "image/png":
       return ".png";
-    case "image/webp":
+    case "image/webp":  
       return ".webp";
     case "image/heic":
       return ".heic";

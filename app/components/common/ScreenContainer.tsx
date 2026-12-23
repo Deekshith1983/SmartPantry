@@ -19,7 +19,7 @@ export default function ScreenContainer({
 
   return (
     <SafeAreaView
-      edges={["bottom"]}
+      edges={["top", "bottom", "left", "right"]}
       style={[styles.safeArea, { backgroundColor: colors.background }]}
     >
       {scrollable ? (

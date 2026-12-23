@@ -2,7 +2,6 @@ import React, { useState } from "react";
 
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -31,7 +30,9 @@ export default function ProductSearch({ onSelect }: Props) {
   const [hasSearched, setHasSearched] = useState(false);
 
   async function handleSearch() {
-    if (searchTerm.trim().length < 2) {
+    const query = searchTerm.trim();
+
+    if (query.length < 2) {
       setError("Enter at least two characters.");
       return;
     }
@@ -40,8 +41,9 @@ export default function ProductSearch({ onSelect }: Props) {
       setIsLoading(true);
       setError("");
       setHasSearched(true);
+      setProducts([]);
 
-      const results = await searchFoodProducts(searchTerm);
+      const results = await searchFoodProducts(query);
 
       setProducts(results);
 
@@ -50,6 +52,7 @@ export default function ProductSearch({ onSelect }: Props) {
       }
     } catch (err) {
       setProducts([]);
+
       setError(
         err instanceof Error
           ? err.message
@@ -60,12 +63,13 @@ export default function ProductSearch({ onSelect }: Props) {
     }
   }
 
-  function selectProduct(product: GroceryProduct) {
+  function handleSelectProduct(product: GroceryProduct) {
     onSelect(product);
+
     setProducts([]);
     setSearchTerm("");
-    setHasSearched(false);
     setError("");
+    setHasSearched(false);
   }
 
   return (
@@ -75,7 +79,7 @@ export default function ProductSearch({ onSelect }: Props) {
       </Text>
 
       <Text style={[styles.description, { color: colors.muted }]}>
-        Search Open Food Facts to automatically fill grocery details.
+        Search for a grocery product to automatically fill in its details.
       </Text>
 
       <View style={styles.searchRow}>
@@ -94,12 +98,18 @@ export default function ProductSearch({ onSelect }: Props) {
           onChangeText={setSearchTerm}
           onSubmitEditing={handleSearch}
           returnKeyType="search"
+          editable={!isLoading}
         />
 
         <Pressable
-          style={[styles.searchButton, { backgroundColor: colors.primary }]}
+          style={[
+            styles.searchButton,
+            { backgroundColor: colors.primary },
+            isLoading && styles.disabledButton,
+          ]}
           onPress={handleSearch}
           disabled={isLoading}
+          accessibilityRole="button"
         >
           <Text style={styles.searchButtonText}>Search</Text>
         </Pressable>
@@ -119,8 +129,8 @@ export default function ProductSearch({ onSelect }: Props) {
       )}
 
       {products.map((product) => (
-        <Pressable
-          key={product.code || `${product.name}-${product.brand}`}
+        <View
+          key={product.code}
           style={[
             styles.productCard,
             {
@@ -128,73 +138,35 @@ export default function ProductSearch({ onSelect }: Props) {
               borderColor: colors.border,
             },
           ]}
-          onPress={() => selectProduct(product)}
         >
-          {product.image ? (
-            <Image
-              source={{ uri: product.image }}
-              style={styles.productImage}
-              resizeMode="contain"
-            />
-          ) : (
-            <View
-              style={[
-                styles.imageFallback,
-                { backgroundColor: colors.background },
-              ]}
-            >
-              <Text style={{ color: colors.muted }}>No Image</Text>
-            </View>
-          )}
-
           <View style={styles.productDetails}>
             <Text style={[styles.productName, { color: colors.text }]}>
               {product.name}
             </Text>
 
-            {!!product.brand && (
-              <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Brand: {product.brand}
-              </Text>
-            )}
-
-            {!!product.quantity && (
-              <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Pack size: {product.quantity}
-              </Text>
-            )}
-
             <Text style={[styles.productInfo, { color: colors.muted }]}>
               Category: {product.category}
             </Text>
 
-            {product.nutritionGrade && (
+            {product.quantity && product.unit ? (
               <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Nutri-Score: {product.nutritionGrade.toUpperCase()}
+                Suggested quantity: {product.quantity} {product.unit}
+              </Text>
+            ) : (
+              <Text style={[styles.productInfo, { color: colors.muted }]}>
+                Quantity unavailable. You can enter it manually.
               </Text>
             )}
 
-            {product.nutrition.energy !== null && (
-              <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Energy: {product.nutrition.energy} kcal / 100 g
-              </Text>
-            )}
-
-            {product.nutrition.protein !== null && (
-              <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Protein: {product.nutrition.protein} g / 100 g
-              </Text>
-            )}
-
-            {product.nutrition.fat !== null && (
-              <Text style={[styles.productInfo, { color: colors.muted }]}>
-                Fat: {product.nutrition.fat} g / 100 g
-              </Text>
-            )}
-
-            <Text style={styles.selectText}>Tap to select this product</Text>
+            <Pressable
+              style={[styles.selectButton, { backgroundColor: colors.primary }]}
+              onPress={() => handleSelectProduct(product)}
+              accessibilityRole="button"
+            >
+              <Text style={styles.selectButtonText}>Select product</Text>
+            </Pressable>
           </View>
-        </Pressable>
+        </View>
       ))}
     </View>
   );
@@ -204,18 +176,22 @@ const styles = StyleSheet.create({
   container: {
     gap: 12,
   },
+
   heading: {
     fontSize: 18,
     fontWeight: "700",
   },
+
   description: {
     fontSize: 13,
     lineHeight: 20,
   },
+
   searchRow: {
     flexDirection: "row",
     gap: 8,
   },
+
   input: {
     flex: 1,
     height: 48,
@@ -224,58 +200,66 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     fontSize: 14,
   },
+
   searchButton: {
     paddingHorizontal: 15,
     justifyContent: "center",
     borderRadius: 9,
   },
+
   searchButtonText: {
     color: "#FFFFFF",
     fontWeight: "600",
   },
+
+  disabledButton: {
+    opacity: 0.6,
+  },
+
   loading: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
     paddingVertical: 8,
   },
+
   error: {
     color: "#DC2626",
     fontSize: 13,
   },
+
   productCard: {
-    flexDirection: "row",
-    gap: 12,
     padding: 12,
     borderRadius: 10,
     borderWidth: 1,
   },
-  productImage: {
-    width: 85,
-    height: 105,
-  },
-  imageFallback: {
-    width: 85,
-    height: 105,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 8,
-  },
+
   productDetails: {
     flex: 1,
-    gap: 5,
+    gap: 7,
   },
+
   productName: {
     fontSize: 15,
     fontWeight: "700",
   },
+
   productInfo: {
     fontSize: 12,
+    lineHeight: 18,
   },
-  selectText: {
-    color: "#16A34A",
+
+  selectButton: {
+    alignSelf: "flex-start",
+    borderRadius: 8,
+    marginTop: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+
+  selectButtonText: {
+    color: "#FFFFFF",
     fontSize: 12,
     fontWeight: "700",
-    marginTop: 4,
   },
 });

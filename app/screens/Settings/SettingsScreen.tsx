@@ -196,15 +196,12 @@ export default function SettingsScreen() {
   ];
 
   return (
-    <ScreenContainer scrollable={false}>
+    <ScreenContainer scrollable={true}>
       <ScrollView
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.content}
       >
-        <SectionHeading
-          title="Settings"
-          subtitle="Customize your Smart Pantry experience"
-        />
+        <SectionHeading title="Settings" />
 
         {/* Appearance */}
         <View style={styles.section}>
